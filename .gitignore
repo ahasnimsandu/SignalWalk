@@ -1,0 +1,10 @@
+# build intermediates
+build/
+local.properties
+
+# signing material and the local copy of the SDK tool
+tools/signal-signing.jks
+tools/aapt2
+
+.DS_Store
+*.log
