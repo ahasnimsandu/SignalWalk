@@ -124,43 +124,58 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:background="@drawable/card_bg"
-            android:orientation="vertical"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
             android:padding="12dp">
 
-            <TextView
-                android:id="@+id/tv_cell_info"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="No cell info"
-                android:textColor="@color/text_dim"
-                android:textSize="12sp" />
+            <com.signalwalk.app.FieldView
+                android:id="@+id/field"
+                android:layout_width="96dp"
+                android:layout_height="96dp"
+                android:contentDescription="Measured signal by heading. A sharp lobe points at the tower; a circle means the room is flat." />
 
-            <TextView
-                android:id="@+id/tv_tower"
-                android:layout_width="match_parent"
+            <LinearLayout
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:text="Tower id not reported"
-                android:textColor="@color/text_dim"
-                android:textSize="12sp" />
+                android:layout_marginLeft="12dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/tv_spot"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:text="Turn slowly to map this tower"
-                android:textColor="@color/text_soft"
-                android:textSize="12sp" />
+                <TextView
+                    android:id="@+id/tv_cell_info"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="No cell info"
+                    android:textColor="@color/text_dim"
+                    android:textSize="12sp" />
 
-            <TextView
-                android:id="@+id/tv_wifi_state"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:text="&#8212;"
-                android:textColor="@color/text_dim"
-                android:textSize="11sp" />
+                <TextView
+                    android:id="@+id/tv_tower"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="Tower id not reported"
+                    android:textColor="@color/text_dim"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tv_spot"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="Turn slowly to map this tower"
+                    android:textColor="@color/text_soft"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tv_wifi_state"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="&#8212;"
+                    android:textColor="@color/text_dim"
+                    android:textSize="11sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <TextView

@@ -59,6 +59,7 @@ public final class MainActivity extends android.app.Activity
     private FindView find;
     private BarsView bars;
     private HistoryView history;
+    private FieldView field;
     private View readoutBox;
     private View infoBox;
     private TextView btnTheme;
@@ -113,6 +114,7 @@ public final class MainActivity extends android.app.Activity
         find = (FindView) findViewById(R.id.find);
         bars = (BarsView) findViewById(R.id.bars);
         history = (HistoryView) findViewById(R.id.history);
+        field = (FieldView) findViewById(R.id.field);
         tvKicker = (TextView) findViewById(R.id.tv_kicker);
         tvSignal = (TextView) findViewById(R.id.tv_signal);
         tvUnit = (TextView) findViewById(R.id.tv_unit);
@@ -137,6 +139,8 @@ public final class MainActivity extends android.app.Activity
         bars.setPalette(palette);
         history.setPalette(palette);
         history.setAccent(accentNow);
+        field.setPalette(palette);
+        field.setAccent(accentNow);
 
         btnGrant.setOnClickListener(this);
         btnTheme.setOnClickListener(this);
@@ -274,6 +278,8 @@ public final class MainActivity extends android.app.Activity
         bars.setPalette(palette);
         history.setPalette(palette);
         history.setAccent(accentNow);
+        field.setPalette(palette);
+        field.setAccent(accentNow);
 
         updateThemeChip();
         applyChrome();
@@ -517,6 +523,7 @@ public final class MainActivity extends android.app.Activity
             map.observe(bearing, r.rssi, lat, lon, SystemClock.uptimeMillis());
             watchCellChange(r);
             history.push(r.rssi);
+            field.update(map);
 
             float best = map.bestBearing();
 
@@ -585,6 +592,7 @@ public final class MainActivity extends android.app.Activity
                 accentNow = (Integer) v;
                 tvQuality.setTextColor(accentNow);
                 history.setAccent(accentNow);
+                field.setAccent(accentNow);
             }
         });
         accentAnim.start();

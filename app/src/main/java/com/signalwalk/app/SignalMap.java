@@ -140,6 +140,13 @@ final class SignalMap {
         return max - min;
     }
 
+    /** Copy the peak of each heading out for drawing; NaN where unmeasured. */
+    void copySlices(float[] out) {
+        if (out == null) return;
+        int n = Math.min(out.length, BUCKETS);
+        for (int i = 0; i < n; i++) out[i] = peak[i];
+    }
+
     /** 0..1, from how far below the peak the rest of the circle sits. */
     float confidence() {
         if (!hasData()) return 0f;
