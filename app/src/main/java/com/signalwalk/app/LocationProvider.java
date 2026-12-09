@@ -5,16 +5,22 @@ import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.os.Bundle;
-import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+/**
+ * Watches GNSS and network position so the dial can fall back to a
+ * course-over-ground bearing when the compass is missing or unsure.
+ *
+ * <p>Updates run only between {@link #start()} and {@link #stop()}, which the
+ * Activity owns, so nothing keeps the location radio busy in the background.
+ */
 final class LocationProvider {
     private static final String TAG = "LocationProvider";
-    private final Context ctx;
+
     private final LocationManager lm;
     private Listener listener;
-    private final Handler h = new Handler(Looper.getMainLooper());
+    private boolean started;
     private BestLocation best = new BestLocation();
 
     interface Listener {
@@ -22,31 +28,49 @@ final class LocationProvider {
     }
 
     LocationProvider(Context ctx) {
-        this.ctx = ctx;
-        this.lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
+        LocationManager manager = null;
+        try {
+            manager = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
+        } catch (Throwable t) {
+            Log.w(TAG, "no location service", t);
+        }
+        this.lm = manager;
     }
 
     void setListener(Listener l) {
         this.listener = l;
-        start();
     }
 
-    private void start() {
+    /** Begin position updates. Safe to call twice. */
+    void start() {
+        if (lm == null || listener == null || started) return;
+        started = true;
         try {
-            if (listener == null) return;
-            // GPS for bearing when moving
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,
                         500, 5f, locListener, Looper.getMainLooper());
             }
-            // Network as fallback for coarse bearing
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER,
                         1000, 10f, locListener, Looper.getMainLooper());
             }
         } catch (SecurityException e) {
             Log.w(TAG, "location permission missing", e);
+        } catch (Exception e) {
+            Log.w(TAG, "location updates refused", e);
         }
+    }
+
+    /** Stop position updates and drop the cached fix. */
+    void stop() {
+        if (lm == null || !started) return;
+        started = false;
+        try {
+            lm.removeUpdates(locListener);
+        } catch (Exception e) {
+            Log.w(TAG, "removeUpdates failed", e);
+        }
+        best = new BestLocation();
     }
 
     private final LocationListener locListener = new LocationListener() {
@@ -65,21 +89,17 @@ final class LocationProvider {
         @Override public void onProviderDisabled(String provider) {}
     };
 
-    /** Stop location updates and return the best location seen. */
+    /** Best location seen so far, or null. */
     Location getBest() {
         return best.loc;
     }
 
-    // ---------------------------------------------------------------- best-location tracker
-
     private static final class BestLocation {
         Location loc;
-        long ageMs;
 
         void update(Location loc) {
             if (this.loc == null || loc.getAccuracy() < this.loc.getAccuracy()) {
                 this.loc = loc;
-                this.ageMs = System.currentTimeMillis();
             }
         }
     }

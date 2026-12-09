@@ -8,6 +8,14 @@ onto that direction.
 Everything happens on the phone. There is no network access, no analytics and no
 account: the radio reading and the heading are only used locally.
 
+> **Which project this is.** This repository is the working app, and it is the
+> only one that builds. The earlier draft of SignalWalk never linked — no
+> activity, theme, launcher icon, layout or cell reader — and is kept only as a
+> record in
+> [SignalWalk-legacy](https://github.com/ahasnimsandu/SignalWalk-legacy). Do not
+> build that one; its code has been removed from its working tree and left in
+> its history.
+
 ## What it does
 
 - **Live signal** — reads the serving LTE / 5G / WCDMA cell from

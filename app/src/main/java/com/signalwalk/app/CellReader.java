@@ -2,48 +2,71 @@ package com.signalwalk.app;
 
 import android.annotation.TargetApi;
 import android.content.Context;
-import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
-import android.telephony.CellIdentityNr;
-import android.telephony.CellInfo;
-import android.telephony.CellInfoLte;
-import android.telephony.CellInfoNr;
-import android.telephony.CellInfoWcdma;
-import android.telephony.CellSignalStrengthLte;
-import android.telephony.CellSignalStrengthNr;
-import android.telephony.CellSignalStrengthWcdma;
-import android.telephony.ServiceState;
-import android.telephony.TelephonyManager;
-import android.telephony.TelephonyCallback;
-import android.util.Log;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.os.Build;
+import android.os.Looper;
+import android.telephony.CellIdentityGsm;
+import android.telephony.CellIdentityLte;
+import android.telephony.CellIdentityWcdma;
+import android.telephony.CellInfo;
+import android.telephony.CellInfoCdma;
+import android.telephony.CellInfoGsm;
+import android.telephony.CellInfoLte;
+import android.telephony.CellInfoWcdma;
+import android.telephony.CellSignalStrength;
+import android.telephony.PhoneStateListener;
+import android.telephony.ServiceState;
+import android.telephony.SignalStrength;
+import android.telephony.TelephonyManager;
+import android.telephony.TelephonyCallback;
+import android.util.Log;
 
 import java.util.List;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
+/**
+ * Reads the serving cell's signal level.
+ *
+ * <p>Two read paths, chosen once by platform version:
+ * <ul>
+ *   <li>Android 12 (API 31) and up: {@code requestCellInfoUpdate} plus a
+ *       {@link TelephonyCallback} subscription.</li>
+ *   <li>Below Android 12: {@code getAllCellInfo} plus a
+ *       {@link PhoneStateListener} subscription. This is the path the A20
+ *       (Android 11) takes, and it is what makes a real number appear there.</li>
+ * </ul>
+ *
+ * <p>When neither path can read a cell (common on newer phones for the
+ * non-serving cells, and on some carrier firmware for all of them) the level
+ * reported by {@code SignalStrength} is used and the tech name is marked with a
+ * leading {@code ~}, because that number comes from the modem's bar count and
+ * not from a measured cell.
+ */
 public final class CellReader {
     private static final String TAG = "CellReader";
 
     private final Context ctx;
-    private final Handler h = new Handler(Looper.getMainLooper());
-    private final java.util.concurrent.Executor exec =
-            Executors.newSingleThreadExecutor();
+    private final Executor exec = Executors.newSingleThreadExecutor();
     private TelephonyManager tm;
     private ConnectivityManager cm;
 
+    /** Modern subscription; typed as Object so this class loads on older phones. */
+    private Object modern;
+    private PhoneStateListener legacy;
+
     private final AtomicReference<CellInfo> latestCell = new AtomicReference<>(null);
+    private volatile int fallbackDbm = Integer.MIN_VALUE;
+    private volatile String fallbackTech;
+    private volatile int phoneState = -1;
     private float rssiFiltered = Float.NaN;
 
     private final Object netLock = new Object();
-    private boolean wifiNow = false;
-
-    private final Object svcLock = new Object();
-    private int phoneState = -1;
+    private boolean wifiNow;
 
     public CellReader(Context ctx) {
         this.ctx = ctx;
@@ -58,8 +81,412 @@ public final class CellReader {
         registerNetworkCallback();
     }
 
+    // ------------------------------------------------------------ subscriptions
+
+    public void registerTelephonyCallback() {
+        if (tm == null) return;
+        if (Build.VERSION.SDK_INT >= 31) {
+            registerModern();
+        } else {
+            registerLegacyListener();
+        }
+    }
+
+    /** Android 12+: one bundled callback replaces the old listener flags. */
+    @TargetApi(31)
+    private void registerModern() {
+        try {
+            modern = new Modern(this);
+            tm.registerTelephonyCallback(exec, (TelephonyCallback) modern);
+        } catch (Throwable t) {
+            Log.w(TAG, "modern telephony callback refused", t);
+        }
+    }
+
+    /**
+     * Below Android 12: {@code registerTelephonyCallback} does not exist, so the
+     * deprecated listener carries cell info, signal strengths and service state.
+     */
+    @SuppressWarnings("deprecation")
+    private void registerLegacyListener() {
+        try {
+            if (legacy == null) {
+                legacy = new PhoneStateListener() {
+                    @Override
+                    public void onCellInfoChanged(List<CellInfo> list) {
+                        consumeCellList(list);
+                    }
+
+                    @Override
+                    public void onSignalStrengthsChanged(SignalStrength ss) {
+                        applySignalStrength(ss, true);
+                    }
+
+                    @Override
+                    public void onServiceStateChanged(ServiceState ss) {
+                        if (ss != null) phoneState = ss.getState();
+                    }
+                };
+            }
+            int mask = PhoneStateListener.LISTEN_CELL_INFO
+                    | PhoneStateListener.LISTEN_SIGNAL_STRENGTHS
+                    | PhoneStateListener.LISTEN_SERVICE_STATE;
+            tm.listen(legacy, mask);
+        } catch (Throwable t) {
+            Log.w(TAG, "legacy telephony listener refused", t);
+        }
+    }
+
+    // ------------------------------------------------------------ reads
+
+    public void refreshCell() {
+        if (tm == null) return;
+        if (Build.VERSION.SDK_INT >= 31) {
+            requestModern();
+        } else {
+            refreshLegacy();
+        }
+    }
+
+    @TargetApi(31)
+    private void requestModern() {
+        try {
+            tm.requestCellInfoUpdate(exec, new TelephonyManager.CellInfoCallback() {
+                @Override
+                public void onCellInfo(List<CellInfo> list) {
+                    consumeCellList(list);
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "cell info update failed", t);
+        }
+    }
+
+    /** Android 11 and older: a blocking read, so it runs off the main thread. */
+    private void refreshLegacy() {
+        exec.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (tm == null) return;
+                    consumeCellList(tm.getAllCellInfo());
+                } catch (Throwable t) {
+                    Log.w(TAG, "getAllCellInfo unavailable", t);
+                }
+                try {
+                    if (Build.VERSION.SDK_INT >= 28 && tm != null) {
+                        applySignalStrength(tm.getSignalStrength(), true);
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "getSignalStrength unavailable", t);
+                }
+                seedPhoneState();
+            }
+        });
+    }
+
+    private void consumeCellList(List<CellInfo> list) {
+        CellInfo best = pickBest(list);
+        if (best != null) latestCell.set(best);
+    }
+
+    private void applySignalStrength(SignalStrength ss, boolean allowLevel) {
+        if (ss == null) return;
+        int dbm = Integer.MIN_VALUE;
+        if (Build.VERSION.SDK_INT >= 29) dbm = dbmFromCellStrengths(ss);
+        if (!usableDbm(dbm) && allowLevel) {
+            int level = -1;
+            try {
+                level = ss.getLevel();
+            } catch (Throwable ignored) {
+                // keep -1
+            }
+            dbm = dbmFromLevel(level);
+        }
+        if (!usableDbm(dbm)) return;
+        fallbackDbm = dbm;
+        fallbackTech = dataTechName();
+    }
+
+    /** Strongest of the per-radio descriptors the modem reports (API 29+). */
+    @TargetApi(29)
+    private static int dbmFromCellStrengths(SignalStrength ss) {
+        try {
+            List<CellSignalStrength> list = ss.getCellSignalStrengths();
+            if (list == null) return Integer.MIN_VALUE;
+            int best = Integer.MIN_VALUE;
+            for (CellSignalStrength s : list) {
+                if (s == null) continue;
+                int d = s.getDbm();
+                if (usableDbm(d) && d > best) best = d;
+            }
+            return best;
+        } catch (Throwable t) {
+            return Integer.MIN_VALUE;
+        }
+    }
+
+    /** Rough dBm from the modem's 0..4 bar count, for firmware that hides dBm. */
+    private static int dbmFromLevel(int level) {
+        switch (level) {
+            case 4: return -85;
+            case 3: return -95;
+            case 2: return -105;
+            case 1: return -113;
+            default: return Integer.MIN_VALUE;
+        }
+    }
+
+    private void seedPhoneState() {
+        if (phoneState != -1 || tm == null) return;
+        try {
+            ServiceState ss = tm.getServiceState();
+            if (ss != null) phoneState = ss.getState();
+        } catch (Throwable ignored) {
+            // leave unknown
+        }
+    }
+
+    // ------------------------------------------------------------ snapshot
+
+    public Reading poll() {
+        if (tm == null) {
+            return new Reading(Float.NaN, "No telephony", Float.NaN,
+                    null, null, null, false, false);
+        }
+
+        refreshCell();
+        seedPhoneState();
+
+        CellInfo best = latestCell.get();
+        int dbm = dbmOf(best);
+        if (usableDbm(dbm)) {
+            String tech = techOf(best);
+            if (tech == null) tech = dataTechName();
+            return build(dbm, tech, cellIdOf(best), mccMncOf(best), bandOf(best), false);
+        }
+
+        int fb = fallbackDbm;
+        if (usableDbm(fb)) {
+            String tech = fallbackTech != null ? fallbackTech : dataTechName();
+            return build(fb, "~" + tech, null, null, null, true);
+        }
+
+        boolean onWifi = onWifi();
+        boolean mobile = mobile();
+        String tech;
+        if (onWifi) {
+            tech = "WiFi";
+        } else if (mobile) {
+            tech = "Cell(no RSSI)";
+        } else {
+            tech = "No network";
+        }
+        return new Reading(Float.NaN, tech, Float.NaN, null, null, null, onWifi, mobile);
+    }
+
+    private Reading build(int dbm, String tech, String cellId, String mccMnc,
+            String band, boolean approximate) {
+        if (Float.isNaN(rssiFiltered)) {
+            rssiFiltered = dbm;
+        } else {
+            rssiFiltered = rssiFiltered * 0.6f + dbm * 0.4f;
+        }
+        float bars = rssiToBars(Math.round(rssiFiltered));
+        return new Reading(rssiFiltered, tech, bars, cellId, mccMnc, band,
+                onWifi(), mobile());
+    }
+
+    public float currentFilteredRssi() {
+        return rssiFiltered;
+    }
+
+    // ------------------------------------------------------------ cell selection
+
+    private static CellInfo pickBest(List<CellInfo> list) {
+        if (list == null) return null;
+        CellInfo regBest = null;
+        int regDbm = Integer.MIN_VALUE;
+        CellInfo anyBest = null;
+        int anyDbm = Integer.MIN_VALUE;
+        for (CellInfo ci : list) {
+            if (ci == null) continue;
+            int d = dbmOf(ci);
+            if (!usableDbm(d)) continue;
+            if (ci.isRegistered()) {
+                if (d > regDbm) {
+                    regDbm = d;
+                    regBest = ci;
+                }
+            } else if (d > anyDbm) {
+                anyDbm = d;
+                anyBest = ci;
+            }
+        }
+        // The registered cell is the one the phone actually uses; neighbours are
+        // only a fallback so the dial is not blank when the serving one is hidden.
+        return regBest != null ? regBest : anyBest;
+    }
+
+    private static boolean usableDbm(int dbm) {
+        return dbm != Integer.MIN_VALUE && dbm <= 0 && dbm >= -140;
+    }
+
+    /** Signal level of any cell type; the base getter works for all of them. */
+    private static int dbmOf(CellInfo ci) {
+        if (ci == null) return Integer.MIN_VALUE;
+        try {
+            CellSignalStrength s = ci.getCellSignalStrength();
+            if (s == null) return Integer.MIN_VALUE;
+            int dbm = s.getDbm();
+            if (usableDbm(dbm)) return dbm;
+            int asu = s.getAsuLevel();
+            if (asu > 0 && asu < 100) return -113 + 2 * asu;
+        } catch (Throwable ignored) {
+            // unreadable cell
+        }
+        return Integer.MIN_VALUE;
+    }
+
+    private static String techOf(CellInfo ci) {
+        if (ci instanceof CellInfoLte) return "LTE";
+        if (ci instanceof CellInfoWcdma) return "WCDMA";
+        if (ci instanceof CellInfoGsm) return "GSM";
+        if (ci instanceof CellInfoCdma) return "CDMA";
+        return null;
+    }
+
+    private static String cellIdOf(CellInfo ci) {
+        try {
+            if (ci instanceof CellInfoLte) {
+                return String.valueOf(((CellInfoLte) ci).getCellIdentity().getCi());
+            }
+            if (ci instanceof CellInfoWcdma) {
+                return String.valueOf(((CellInfoWcdma) ci).getCellIdentity().getCid());
+            }
+            if (ci instanceof CellInfoGsm) {
+                return String.valueOf(((CellInfoGsm) ci).getCellIdentity().getCid());
+            }
+            if (ci instanceof CellInfoCdma) {
+                return String.valueOf(((CellInfoCdma) ci).getCellIdentity().getBasestationId());
+            }
+        } catch (Throwable ignored) {
+            // missing identity
+        }
+        return null;
+    }
+
+    private static String bandOf(CellInfo ci) {
+        try {
+            if (ci instanceof CellInfoLte) {
+                int earfcn = ((CellInfoLte) ci).getCellIdentity().getEarfcn();
+                String band = bandFromEarfcn(earfcn);
+                if (band != null) return band;
+            }
+        } catch (Throwable ignored) {
+            // no band info
+        }
+        return null;
+    }
+
+    /**
+     * Earliest EARFCN of each LTE downlink band, in ascending order. The band is
+     * the last entry whose start is not above the reported channel.
+     */
+    private static final int[] BAND_START = {
+            0, 600, 1200, 1950, 2400, 2750, 3450, 5010, 5180, 5730,
+            5850, 6000, 6150, 8040, 8690, 9210, 37750, 38250, 38650,
+            39650, 41590, 43590, 66436, 67336
+    };
+    private static final int[] BAND_NUMBER = {
+            1, 2, 3, 4, 5, 7, 8, 12, 13, 17,
+            18, 19, 20, 25, 26, 28, 38, 39, 40,
+            41, 42, 43, 66, 71
+    };
+
+    static String bandFromEarfcn(int earfcn) {
+        if (earfcn <= 0) return null;
+        String band = null;
+        for (int i = 0; i < BAND_START.length; i++) {
+            if (earfcn >= BAND_START[i]) {
+                band = "B" + BAND_NUMBER[i];
+            } else {
+                break;
+            }
+        }
+        return band;
+    }
+
+    private static String mccMncOf(CellInfo ci) {
+        if (Build.VERSION.SDK_INT < 28) return null;
+        try {
+            String mcc = null;
+            String mnc = null;
+            if (ci instanceof CellInfoLte) {
+                CellIdentityLte id = ((CellInfoLte) ci).getCellIdentity();
+                mcc = id.getMccString();
+                mnc = id.getMncString();
+            } else if (ci instanceof CellInfoWcdma) {
+                CellIdentityWcdma id = ((CellInfoWcdma) ci).getCellIdentity();
+                mcc = id.getMccString();
+                mnc = id.getMncString();
+            } else if (ci instanceof CellInfoGsm) {
+                CellIdentityGsm id = ((CellInfoGsm) ci).getCellIdentity();
+                mcc = id.getMccString();
+                mnc = id.getMncString();
+            }
+            if (mcc == null || mnc == null) return null;
+            return mcc + "/" + mnc;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------ network type
+
+    /** Name of the data radio, preferring the data network the phone uses now. */
+    private String dataTechName() {
+        if (tm == null) return "Cell";
+        int type = TelephonyManager.NETWORK_TYPE_UNKNOWN;
+        try {
+            type = tm.getDataNetworkType();
+        } catch (Throwable ignored) {
+            // fall through
+        }
+        if (type == TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+            try {
+                type = tm.getNetworkType();
+            } catch (Throwable ignored) {
+                // stay unknown
+            }
+        }
+        return techName(type);
+    }
+
+    static String techName(int type) {
+        switch (type) {
+            case TelephonyManager.NETWORK_TYPE_LTE: return "LTE";
+            case 19: return "LTE"; // NETWORK_TYPE_LTE_CA, not in the public SDK
+            case 20: return "5G NR"; // NETWORK_TYPE_NR, API 29
+            case TelephonyManager.NETWORK_TYPE_HSPAP: return "HSPA+";
+            case TelephonyManager.NETWORK_TYPE_HSDPA: return "HSDPA";
+            case TelephonyManager.NETWORK_TYPE_HSUPA: return "HSUPA";
+            case TelephonyManager.NETWORK_TYPE_UMTS: return "WCDMA";
+            case TelephonyManager.NETWORK_TYPE_EDGE: return "EDGE";
+            case TelephonyManager.NETWORK_TYPE_GPRS: return "GPRS";
+            case TelephonyManager.NETWORK_TYPE_CDMA: return "CDMA";
+            case TelephonyManager.NETWORK_TYPE_EVDO_0: return "EVDO";
+            case TelephonyManager.NETWORK_TYPE_EVDO_A: return "EVDO";
+            case TelephonyManager.NETWORK_TYPE_1xRTT: return "CDMA";
+            case TelephonyManager.NETWORK_TYPE_IWLAN: return "WiFi calling";
+            default: return "Cell";
+        }
+    }
+
+    // ------------------------------------------------------------ wifi / mobile
+
     private void registerNetworkCallback() {
-        if (Build.VERSION.SDK_INT < 21 || cm == null) return;
+        if (cm == null) return;
         try {
             cm.registerNetworkCallback(new NetworkRequest.Builder().build(),
                     new ConnectivityManager.NetworkCallback() {
@@ -72,6 +499,7 @@ public final class CellReader {
                                 wifiNow = w;
                             }
                         }
+
                         @Override
                         public void onLost(Network network) {
                             synchronized (netLock) {
@@ -79,241 +507,10 @@ public final class CellReader {
                             }
                         }
                     });
-        } catch (SecurityException e) {
-            Log.w(TAG, "network callback not permitted", e);
+        } catch (Throwable t) {
+            Log.w(TAG, "network callback not permitted", t);
         }
     }
-
-    @TargetApi(Build.VERSION_CODES.Q)
-    public void refreshCell() {
-        if (tm == null) return;
-        if (Build.VERSION.SDK_INT >= 31) {
-            try {
-                tm.requestCellInfoUpdate(exec, new TelephonyManager.CellInfoCallback() {
-                    @Override
-                    public void onCellInfo(List<CellInfo> cellInfoList) {
-                        CellInfo best = null;
-                        int bestRssi = Integer.MIN_VALUE;
-                        if (cellInfoList != null) {
-                            for (CellInfo ci : cellInfoList) {
-                                if (!ci.isRegistered()) continue;
-                                int r = rssiOf(ci);
-                                if (r > bestRssi) {
-                                    bestRssi = r;
-                                    best = ci;
-                                }
-                            }
-                        }
-                        if (best != null) {
-                            latestCell.set(best);
-                        }
-                    }
-                });
-            } catch (SecurityException e) {
-                Log.w(TAG, "cell info update not permitted", e);
-            } catch (Exception e) {
-                Log.w(TAG, "cell info update failed", e);
-            }
-        }
-    }
-
-    public void registerTelephonyCallback() {
-        if (tm == null) return;
-        if (Build.VERSION.SDK_INT < 31) return;
-        try {
-            tm.registerTelephonyCallback(exec, new TelephonyCallback() {
-                public void onCellInfoChanged(List<CellInfo> cellInfoList) {
-                    CellInfo best = null;
-                    int bestRssi = Integer.MIN_VALUE;
-                    if (cellInfoList != null) {
-                        for (CellInfo ci : cellInfoList) {
-                            if (!ci.isRegistered()) continue;
-                            int r = rssiOf(ci);
-                            if (r > bestRssi) {
-                                bestRssi = r;
-                                best = ci;
-                            }
-                        }
-                    }
-                    if (best != null) {
-                        latestCell.set(best);
-                    }
-                }
-                public void onServiceStateChanged(ServiceState serviceState) {
-                    synchronized (svcLock) {
-                        phoneState = serviceState.getState();
-                    }
-                }
-            });
-        } catch (SecurityException e) {
-            Log.w(TAG, "telephony callback not permitted", e);
-        }
-    }
-
-    /**
-     * Called from the UI thread when the provider wants an updated reading.
-     * Returns a snapshot; it will never block.
-     */
-    public Reading poll() {
-        if (tm == null) {
-            return new Reading(Float.NaN, "No telephony", Float.NaN,
-                    null, null, null, false, false);
-        }
-
-        refreshCell();
-
-        CellInfo best = latestCell.get();
-        if (best == null || !best.isRegistered()) {
-            boolean onWifi = onWifi();
-            boolean mobile = mobile();
-            String tech;
-            if (onWifi) {
-                tech = "WiFi";
-            } else if (mobile) {
-                tech = "Cell(no RSSI)";
-            } else {
-                tech = "No network";
-            }
-            return new Reading(Float.NaN, tech, Float.NaN,
-                    null, null, null, onWifi, mobile);
-        }
-
-        int rssi = rssiOf(best);
-        if (rssi == Integer.MIN_VALUE) {
-            boolean onWifi = onWifi();
-            boolean mobile = mobile();
-            String tech = techOf(best);
-            return new Reading(Float.NaN, tech, Float.NaN,
-                    null, null, null, onWifi, mobile);
-        }
-
-        int strength = rssiToBars(rssi);
-        String tech = techOf(best);
-
-        if (Float.isNaN(rssiFiltered)) rssiFiltered = rssi;
-        rssiFiltered = rssiFiltered * 0.6f + rssi * 0.4f;
-
-        String cellId = cellIdOf(best);
-        String band = bandOf(best);
-        String mccmnc = mccMncOf(best);
-
-        return new Reading(
-                rssiFiltered,
-                tech,
-                Float.valueOf(strength),
-                cellId,
-                mccmnc != null ? mccmnc : null,
-                band,
-                onWifi(),
-                mobile());
-    }
-
-    public float currentFilteredRssi() {
-        return rssiFiltered;
-    }
-
-    // ---------------------------------------------------------------- extraction
-
-    @TargetApi(Build.VERSION_CODES.O)
-    private static int rssiOf(CellInfo ci) {
-        if (ci == null) return Integer.MIN_VALUE;
-        if (ci instanceof CellInfoLte) {
-            CellSignalStrengthLte s = ((CellInfoLte) ci).getCellSignalStrength();
-            return s.getDbm();
-        }
-        if (ci instanceof CellInfoNr) {
-            // CellInfoNr.getCellSignalStrength() returns the base type on this
-            // platform; narrow to CellSignalStrengthNr to read dBm.
-            CellSignalStrengthNr s = (CellSignalStrengthNr) ((CellInfoNr) ci)
-                    .getCellSignalStrength();
-            return s.getDbm();
-        }
-        if (ci instanceof CellInfoWcdma) {
-            CellSignalStrengthWcdma s = ((CellInfoWcdma) ci).getCellSignalStrength();
-            return s.getDbm();
-        }
-        try {
-            return ci.getCellSignalStrength().getDbm();
-        } catch (Exception e) {
-            return Integer.MIN_VALUE;
-        }
-    }
-
-    private static String techOf(CellInfo ci) {
-        if (ci instanceof CellInfoLte) return "LTE";
-        if (ci instanceof CellInfoNr) return "5G";
-        if (ci instanceof CellInfoWcdma) return "WCDMA";
-        return "Cell";
-    }
-
-    private static String cellIdOf(CellInfo ci) {
-        try {
-            if (ci instanceof CellInfoLte) {
-                return String.valueOf(((CellInfoLte) ci).getCellIdentity().getCi());
-            }
-            if (ci instanceof CellInfoNr) {
-                // CellInfoNr.getCellIdentity() returns the base CellIdentity on
-                // this platform; use a short token derived from the cell
-                // timestamp as a stable runtime identifier.
-                return "5G#" + ((int) (ci.getTimestampMillis() & 0xffffL));
-            }
-            if (ci instanceof CellInfoWcdma) {
-                return String.valueOf(((CellInfoWcdma) ci).getCellIdentity().getCid());
-            }
-            return null;
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private static String bandOf(CellInfo ci) {
-        try {
-            if (ci instanceof CellInfoLte) {
-                int arfcn = ((CellInfoLte) ci).getCellIdentity().getEarfcn();
-                if (arfcn >= 0) return "B" + bandFromEarfcn(arfcn);
-            }
-            if (ci instanceof CellInfoNr) {
-                // No EARFCN/Nrarfcn accessor on the base CellIdentity returned
-                // here; fall back to null.
-                return null;
-            }
-        } catch (Exception e) {
-            // ignore
-        }
-        return null;
-    }
-
-    private static String bandFromEarfcn(int earfcn) {
-        if (earfcn < 0) return "?";
-        return String.valueOf(1 + (earfcn % 70));
-    }
-
-    private static String mccMncOf(CellInfo ci) {
-        try {
-            if (ci instanceof CellInfoLte) {
-                return ((CellInfoLte) ci).getCellIdentity().getMccString() + "/"
-                        + ((CellInfoLte) ci).getCellIdentity().getMncString();
-            }
-            if (ci instanceof CellInfoNr) {
-                // Narrow via instanceof; the base getCellIdentity() returns
-                // the base CellIdentity on this platform.
-                if (ci.getCellIdentity() instanceof CellIdentityNr) {
-                    CellIdentityNr id = (CellIdentityNr) ci.getCellIdentity();
-                    return id.getMccString() + "/" + id.getMncString();
-                }
-                return null;
-            }
-            if (ci instanceof CellInfoWcdma) {
-                return ((CellInfoWcdma) ci).getCellIdentity().getMccString() + "/"
-                        + ((CellInfoWcdma) ci).getCellIdentity().getMncString();
-            }
-        } catch (Exception e) {
-            return null;
-        }
-        return null;
-    }
-
-    // ---------------------------------------------------------------- wifi/mobile
 
     private boolean onWifi() {
         synchronized (netLock) {
@@ -322,12 +519,13 @@ public final class CellReader {
     }
 
     private boolean mobile() {
-        synchronized (svcLock) {
-            return phoneState == ServiceState.STATE_IN_SERVICE;
-        }
+        int state = phoneState;
+        if (state == ServiceState.STATE_IN_SERVICE) return true;
+        if (state == -1) return latestCell.get() != null;
+        return false;
     }
 
-    // ---------------------------------------------------------------- UI helpers
+    // ------------------------------------------------------------ UI helpers
 
     public static int rssiToBars(int rssi) {
         if (rssi >= -50) return 5;
@@ -353,5 +551,39 @@ public final class CellReader {
         int idx = Math.round(bearingDeg / 45f) % 8;
         if (idx < 0) idx += 8;
         return dirs[idx] + " " + (int) bearingDeg + "\u00b0";
+    }
+
+    // ------------------------------------------------------------ modern callback
+
+    /**
+     * Android 12+ callback. Kept in its own class so {@link TelephonyCallback}
+     * is only resolved on platforms that have it.
+     */
+    @TargetApi(31)
+    private static final class Modern extends TelephonyCallback
+            implements TelephonyCallback.CellInfoListener,
+            TelephonyCallback.ServiceStateListener,
+            TelephonyCallback.SignalStrengthsListener {
+
+        private final CellReader owner;
+
+        Modern(CellReader owner) {
+            this.owner = owner;
+        }
+
+        @Override
+        public void onCellInfoChanged(List<CellInfo> list) {
+            owner.consumeCellList(list);
+        }
+
+        @Override
+        public void onServiceStateChanged(ServiceState ss) {
+            if (ss != null) owner.phoneState = ss.getState();
+        }
+
+        @Override
+        public void onSignalStrengthsChanged(SignalStrength ss) {
+            owner.applySignalStrength(ss, false);
+        }
     }
 }

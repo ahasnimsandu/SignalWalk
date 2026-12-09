@@ -44,13 +44,21 @@ public final class MainActivity extends android.app.Activity
 
     private TelephonyManager tm;
     private ConnectivityManager cm;
-    private final CellReader cell = new CellReader(this);
-    private final Heading heading = new Heading(this);
+    // Built in onCreate, not here. A field initializer runs inside the Activity
+    // constructor, before attach() gives the Activity its base context, so any
+    // getSystemService() call at that point throws a null pointer error and the
+    // app dies on launch.
+    private CellReader cell;
+    private Heading heading;
     private Vibrator vibrator;
     private boolean canVibrate;
 
     private FindView find;
     private BarsView bars;
+    private View readoutBox;
+    private View infoBox;
+    private boolean liveShown;
+    private boolean infoShown;
     private TextView tvSignal;
     private TextView tvUnit;
     private TextView tvQuality;
@@ -83,6 +91,12 @@ public final class MainActivity extends android.app.Activity
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(R.layout.activity_main);
 
+        // The application context, not `this`: the radio and sensor helpers
+        // outlive the window and must not hold the Activity.
+        Context app = getApplicationContext();
+        cell = new CellReader(app);
+        heading = new Heading(app);
+
         find = (FindView) findViewById(R.id.find);
         bars = (BarsView) findViewById(R.id.bars);
         tvSignal = (TextView) findViewById(R.id.tv_signal);
@@ -93,8 +107,12 @@ public final class MainActivity extends android.app.Activity
         tvWifiState = (TextView) findViewById(R.id.tv_wifi_state);
         tvStatus = (TextView) findViewById(R.id.tv_status);
 
+        readoutBox = findViewById(R.id.readout);
+        infoBox = findViewById(R.id.info);
+
         find.setPulseListener(this);
         findViewById(R.id.btn_grant).setOnClickListener(this);
+        Motion.press(findViewById(R.id.btn_grant));
 
         tm = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
         cell.setTm(tm);
@@ -142,6 +160,7 @@ public final class MainActivity extends android.app.Activity
         running.set(false);
         h.removeCallbacksAndMessages(null);
         polling = false;
+        if (heading != null) heading.stop();
     }
 
     @Override
@@ -149,7 +168,7 @@ public final class MainActivity extends android.app.Activity
         super.onDestroy();
         running.set(false);
         h.removeCallbacksAndMessages(null);
-        heading.stop();
+        if (heading != null) heading.stop();
         if (rssiAnim != null) {
             rssiAnim.cancel();
             rssiAnim = null;
@@ -342,9 +361,19 @@ public final class MainActivity extends android.app.Activity
 
     private void updateReadout(Reading r) {
         animateRssi(r.rssi);
-        tvQuality.setText(qualityLabel(r.rssi));
+        // The label changes rarely, so it settles instead of swapping.
+        Motion.fadeSwap(tvQuality, qualityLabel(r.rssi), 1f);
         animateAccent(qualityColor(r.rssi));
         bars.setLevel(Float.isNaN(r.rssi) ? 0f : r.bars);
+
+        // Empty state -> live state is a transition, not a pop: the first real
+        // reading lifts the whole readout into place once.
+        if (!liveShown && !Float.isNaN(r.rssi) && entranceDone) {
+            liveShown = true;
+            if (Motion.animationsEnabled(this)) {
+                Motion.revealIn(readoutBox, dp(12f), 0.97f, 0L, 460L);
+            }
+        }
     }
 
     /** Colours travel between states instead of snapping with the label. */
@@ -522,24 +551,31 @@ public final class MainActivity extends android.app.Activity
     // ------------------------------------------------------------ info
 
     private void updateInfo(Reading r) {
+        if (!infoShown && r.tech != null && entranceDone) {
+            infoShown = true;
+            if (Motion.animationsEnabled(this)) {
+                Motion.revealIn(infoBox, dp(10f), 0.985f, 60L, 480L);
+            }
+        }
+
         if (r.tech == null) {
-            tvCellInfo.setText("No cell info");
+            Motion.fadeSwap(tvCellInfo, "No cell info", 1f);
         } else {
             StringBuilder sb = new StringBuilder(r.tech);
             if (r.mccMnc != null) sb.append(" \u00b7 ").append(r.mccMnc);
             if (r.cellId != null) sb.append(" \u00b7 CI ").append(r.cellId);
             if (r.band != null) sb.append(" \u00b7 band ").append(r.band);
-            tvCellInfo.setText(sb.toString());
+            Motion.fadeSwap(tvCellInfo, sb.toString(), 1f);
         }
 
         if (r.onWifi) {
-            tvWifiState.setText("On Wi-Fi \u2014 cellular not carrying data");
+            Motion.fadeSwap(tvWifiState, "On Wi-Fi \u2014 cellular not carrying data", 1f);
             tvWifiState.setTextColor(C_AMBER);
         } else if (r.mobile) {
-            tvWifiState.setText("Mobile data active");
+            Motion.fadeSwap(tvWifiState, "Mobile data active", 1f);
             tvWifiState.setTextColor(C_GREEN);
         } else {
-            tvWifiState.setText("Not on mobile data");
+            Motion.fadeSwap(tvWifiState, "Not on mobile data", 1f);
             tvWifiState.setTextColor(C_DIM);
         }
     }
@@ -556,7 +592,8 @@ public final class MainActivity extends android.app.Activity
             text = String.format(Locale.US,
                     "Surveying \u00b7 %d of 6 samples", survey.sampleCount());
         }
-        tvStatus.setText(text);
+        // 0.7 is the alpha the layout gives this line; keep it as the target.
+        Motion.fadeSwap(tvStatus, text, 0.7f);
     }
 
     // ------------------------------------------------------------ helpers
