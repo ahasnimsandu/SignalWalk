@@ -1,6 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+
+    <!-- Follows the phone setting; values-night replaces the night variant. -->
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/app_bg</item>
+        <item name="android:statusBarColor">@color/app_bg</item>
+        <item name="android:navigationBarColor">@color/app_bg</item>
+        <item name="android:colorAccent">#17945F</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+
+    <!-- Forced light. Literal colours, so a night setting cannot override them. -->
+    <style name="AppTheme_Light" parent="AppTheme">
+        <item name="android:windowBackground">#F4F6F9</item>
+        <item name="android:statusBarColor">#F4F6F9</item>
+        <item name="android:navigationBarColor">#F4F6F9</item>
+        <item name="android:colorAccent">#17945F</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <!-- Forced dark. -->
+    <style name="AppTheme_Dark" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#0E1013</item>
         <item name="android:statusBarColor">#0E1013</item>
         <item name="android:navigationBarColor">#0E1013</item>

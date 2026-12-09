@@ -3,39 +3,60 @@
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0E1013">
+    android:background="@color/app_bg">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
         android:paddingLeft="22dp"
-        android:paddingTop="20dp"
+        android:paddingTop="16dp"
         android:paddingRight="22dp"
-        android:paddingBottom="16dp">
+        android:paddingBottom="14dp">
 
-        <TextView
-            android:id="@+id/tv_kicker"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:letterSpacing="0.24"
-            android:text="LIVE SIGNAL"
-            android:textColor="#8A9AA0AE"
-            android:textSize="10sp"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tv_kicker"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:letterSpacing="0.24"
+                android:text="LIVE SIGNAL"
+                android:textColor="@color/text_dim"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_theme"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@drawable/btn_chip_bg"
+                android:clickable="true"
+                android:contentDescription="Theme"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="&#9680;"
+                android:textColor="@color/text_ink"
+                android:textSize="16sp" />
+        </LinearLayout>
 
         <com.signalwalk.app.FindView
             android:id="@+id/find"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="2dp"
             android:layout_weight="1" />
 
         <LinearLayout
             android:id="@+id/readout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="2dp"
             android:gravity="bottom"
             android:orientation="horizontal">
 
@@ -46,8 +67,8 @@
                 android:fontFeatureSettings="tnum"
                 android:includeFontPadding="false"
                 android:text="--"
-                android:textColor="#F2F3F7"
-                android:textSize="54sp"
+                android:textColor="@color/text_ink"
+                android:textSize="50sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -55,9 +76,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginLeft="6dp"
-                android:layout_marginBottom="10dp"
+                android:layout_marginBottom="9dp"
                 android:text="dBm"
-                android:textColor="#8A9AA0AE"
+                android:textColor="@color/text_dim"
                 android:textSize="15sp" />
 
             <Space
@@ -69,9 +90,9 @@
                 android:id="@+id/tv_quality"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="12dp"
+                android:layout_marginBottom="11dp"
                 android:text="searching"
-                android:textColor="#9AA0AE"
+                android:textColor="@color/text_dim"
                 android:textSize="14sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -79,16 +100,22 @@
         <com.signalwalk.app.BarsView
             android:id="@+id/bars"
             android:layout_width="match_parent"
-            android:layout_height="28dp"
-            android:layout_marginTop="12dp" />
+            android:layout_height="26dp"
+            android:layout_marginTop="10dp" />
+
+        <com.signalwalk.app.HistoryView
+            android:id="@+id/history"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="8dp" />
 
         <TextView
             android:id="@+id/tv_suggest"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="14dp"
             android:text="Slowly turn to survey the room"
-            android:textColor="#E8F2F3F7"
+            android:textColor="@color/text_soft"
             android:textSize="16sp" />
 
         <LinearLayout
@@ -96,16 +123,34 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:background="#141A21"
+            android:background="@drawable/card_bg"
             android:orientation="vertical"
-            android:padding="11dp">
+            android:padding="12dp">
 
             <TextView
                 android:id="@+id/tv_cell_info"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="No cell info"
-                android:textColor="#9AA0AE"
+                android:textColor="@color/text_dim"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tv_tower"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="Tower id not reported"
+                android:textColor="@color/text_dim"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tv_spot"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="Turn slowly to map this tower"
+                android:textColor="@color/text_soft"
                 android:textSize="12sp" />
 
             <TextView
@@ -114,7 +159,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
                 android:text="&#8212;"
-                android:textColor="#FFB84D"
+                android:textColor="@color/text_dim"
                 android:textSize="11sp" />
         </LinearLayout>
 
@@ -122,10 +167,10 @@
             android:id="@+id/tv_status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:alpha="0.7"
+            android:layout_marginTop="9dp"
+            android:alpha="0.75"
             android:text="Surveying &#183; turn slowly to map the room"
-            android:textColor="#9AA0AE"
+            android:textColor="@color/text_dim"
             android:textSize="11sp" />
 
         <ImageButton
@@ -133,7 +178,7 @@
             android:layout_width="54dp"
             android:layout_height="54dp"
             android:layout_gravity="center_horizontal"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="10dp"
             android:background="@drawable/btn_grant_bg"
             android:contentDescription="Grant location"
             android:src="@drawable/ic_location"

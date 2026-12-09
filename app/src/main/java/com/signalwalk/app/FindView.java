@@ -14,6 +14,7 @@ import android.graphics.Typeface;
 import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.Choreographer;
+import android.view.MotionEvent;
 import android.view.View;
 
 import java.util.ArrayList;
@@ -51,7 +52,6 @@ public final class FindView extends View {
     private static final int C_GREEN = 0xFF34D399;
     private static final int C_AMBER = 0xFFFFB84D;
     private static final int C_RED = 0xFFF87171;
-    private static final int C_INK = 0xFF0E1013;
 
     private static final int MAX_RIPPLES = 5;
     private static final int SPARK_COUNT = 18;
@@ -111,6 +111,11 @@ public final class FindView extends View {
     private final Dust[] dust = new Dust[DUST_COUNT];
 
     private PulseListener pulseListener;
+    private Palette palette = Palette.dark();
+
+    /** Face tilt under the finger, in -1..1; springs back to flat. */
+    private final Spring tiltX = new Spring(15f, 0.62f);
+    private final Spring tiltY = new Spring(15f, 0.62f);
 
     // ---- drawing ----------------------------------------------------------
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -221,6 +226,7 @@ public final class FindView extends View {
             return;
         }
 
+        float previous = targetAbs;
         boolean wasValid = targetValid;
         targetAbs = absoluteBearing;
         targetValid = true;
@@ -233,6 +239,14 @@ public final class FindView extends View {
             pulseEnv = 1f;
             addRipple(1f);
             if (pulseListener != null) pulseListener.onPulse(0.9f);
+        } else if (wasValid && !Float.isNaN(previous)
+                && Math.abs(norm180(absoluteBearing - previous)) > 22f
+                && intro > 0.55f) {
+            // The answer moved to another part of the dial. A soft ring makes
+            // that change felt rather than just seen as a needle jump.
+            addRipple(0.45f);
+            pulseEnv = 1f;
+            hub.impulse(0.9f);
         }
     }
 
@@ -247,6 +261,37 @@ public final class FindView extends View {
 
     public void setPulseListener(PulseListener listener) {
         this.pulseListener = listener;
+    }
+
+    void setPalette(Palette pal) {
+        if (pal == null) return;
+        palette = pal;
+        shaderQ = -1f;
+        rebuildShaders();
+        invalidate();
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        if (e == null) return false;
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_MOVE: {
+                float dx = (e.getX() - cx) / Math.max(1f, R);
+                float dy = (e.getY() - cy) / Math.max(1f, R);
+                tiltX.target = clamp(dx, -1f, 1f);
+                tiltY.target = clamp(dy, -1f, 1f);
+                if (!tracing) startTracing();
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                tiltX.target = 0f;
+                tiltY.target = 0f;
+                return true;
+            default:
+                return super.onTouchEvent(e);
+        }
     }
 
     private void updateHint() {
@@ -363,6 +408,8 @@ public final class FindView extends View {
         confidenceNow += (confidenceTarget - confidenceNow)
                 * (1f - (float) Math.exp(-3.0 * dt));
         hub.step(dt);
+        tiltX.step(dt);
+        tiltY.step(dt);
 
         // --- envelopes
         sweep += (54f + 10f * surgeEnv) * dt;
@@ -468,6 +515,12 @@ public final class FindView extends View {
     protected void onDraw(Canvas c) {
         if (R <= 0f) return;
 
+        // The whole face tilts a hair under the finger and springs flat again.
+        // It is the cheapest way to make a drawing read as an object.
+        c.save();
+        c.translate(tiltX.pos * 5.5f * density, tiltY.pos * 5.5f * density);
+        c.rotate(tiltX.pos * 1.1f, cx, cy);
+
         float q = qualityNow();
         if (shaderQ < 0f || Math.abs(q - shaderQ) > 0.03f) rebuildShaders();
         int accent = accentColor();
@@ -487,6 +540,8 @@ public final class FindView extends View {
         drawSparks(c, accent, q);
         drawNeedle(c, accent);
         drawHub(c, accent);
+
+        c.restore();
     }
 
     private float ringRadius(float q) {
@@ -527,7 +582,7 @@ public final class FindView extends View {
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeCap(Paint.Cap.ROUND);
         p.setStrokeWidth(1.4f * density);
-        p.setColor(withAlpha(0xFFFFFFFF, (int) (26 * reveal)));
+        p.setColor(withAlpha(onCard(), (int) (26 * reveal)));
         arcRect.set(cx - R * 0.905f, cy - R * 0.905f, cx + R * 0.905f, cy + R * 0.905f);
         c.drawArc(arcRect, 202f, 136f, false, p);
         p.setStrokeCap(Paint.Cap.BUTT);
@@ -540,9 +595,9 @@ public final class FindView extends View {
         p.setStyle(Paint.Style.STROKE);
 
         p.setStrokeWidth(1f * density);
-        p.setColor(withAlpha(0xFFFFFFFF, (int) (43 * reveal)));
+        p.setColor(withAlpha(onCard(), (int) (43 * reveal)));
         c.drawCircle(cx, cy, R * 0.972f, p);
-        p.setColor(withAlpha(0xFFFFFFFF, (int) (20 * reveal)));
+        p.setColor(withAlpha(onCard(), (int) (20 * reveal)));
         c.drawCircle(cx, cy, R * 0.615f, p);
 
         // Ticks arrive as a wave travelling around the ring.
@@ -560,8 +615,8 @@ public final class FindView extends View {
 
             p.setStrokeWidth(major ? 1.9f * density : 0.9f * density);
             p.setColor(major
-                    ? withAlpha(0xFFE8ECF4, (int) (85 * tp))
-                    : withAlpha(0xFFE8ECF4, (int) (36 * tp)));
+                    ? withAlpha(onCard(), (int) (85 * tp))
+                    : withAlpha(onCard(), (int) (36 * tp)));
             c.drawLine(cx + ca * start, cy + sa * start, cx + ca * r2, cy + sa * r2, p);
         }
 
@@ -570,7 +625,7 @@ public final class FindView extends View {
         for (int i = 0; i < 4; i++) {
             double a = Math.toRadians(45.0 + i * 90.0 - 90.0) + Math.toRadians(dialNow());
             float rr = R * 0.735f;
-            p.setColor(withAlpha(0xFFF2F3F7, (int) (44 * reveal)));
+            p.setColor(withAlpha(onCard(), (int) (44 * reveal)));
             c.drawCircle(cx + (float) Math.cos(a) * rr,
                     cy + (float) Math.sin(a) * rr, 1.15f * density, p);
         }
@@ -588,7 +643,7 @@ public final class FindView extends View {
             float dist = Math.abs(norm180(cardAngle - needle.pos));
             float near = 1f - dist / 180f;
             float alpha = (i == 0 ? 200f : 120f) + 55f * near * near;
-            text.setColor(withAlpha(0xFFF2F3F7, (int) (alpha * letter)));
+            text.setColor(withAlpha(onCard(), (int) (alpha * letter)));
             c.drawText(CARDINALS[i], x, y + text.getTextSize() * 0.34f, text);
         }
     }
@@ -625,7 +680,7 @@ public final class FindView extends View {
         c.drawLine(cx + R * 0.20f, cy, cx + R * 0.912f, cy, p);
 
         p.setStyle(Paint.Style.FILL);
-        p.setColor(withAlpha(0xFFFFFFFF, (int) (130 * reveal)));
+        p.setColor(withAlpha(onCard(), (int) (130 * reveal)));
         c.drawCircle(cx + R * 0.912f, cy, 1.7f * density, p);
 
         p.setStrokeCap(Paint.Cap.BUTT);
@@ -706,7 +761,7 @@ public final class FindView extends View {
                 float ca = (float) Math.cos(a);
                 float sa = (float) Math.sin(a);
                 p.setStrokeWidth(0.8f * density);
-                p.setColor(withAlpha(0xFFFFFFFF, (int) (17 * reveal)));
+                p.setColor(withAlpha(onCard(), (int) (17 * reveal)));
                 c.drawLine(cx + ca * (inner - 2.4f * density), cy + sa * (inner - 2.4f * density),
                         cx + ca * inner, cy + sa * inner, p);
             }
@@ -738,7 +793,7 @@ public final class FindView extends View {
                 float gl = (float) Math.sin(Math.PI * clamp01((t - 0.10f) / 0.62f));
                 int ga = (int) (180f * gl * r.strength);
                 if (ga > 4) {
-                    p.setColor(withAlpha(0xFFFFFFFF, ga));
+                    p.setColor(withAlpha(onCard(), ga));
                     p.setStrokeWidth(1.7f * density);
                     c.save();
                     c.rotate(needle.pos, cx, cy);
@@ -767,7 +822,7 @@ public final class FindView extends View {
         float e2 = clamp01(t * 1.35f);
         float d2 = 1f - e2;
         p.setStrokeWidth(1.2f * density * d2 + 0.4f * density);
-        p.setColor(withAlpha(0xFFFFFFFF, (int) (110 * d2 * d2)));
+        p.setColor(withAlpha(onCard(), (int) (110 * d2 * d2)));
         c.drawCircle(cx, cy, R * (0.20f + 0.78f * e2), p);
     }
 
@@ -794,7 +849,7 @@ public final class FindView extends View {
             Dust d = dust[i];
             float a = d.base * (0.42f + 0.58f * (float) Math.sin(time * d.rate + d.phase));
             if (a < 2f) continue;
-            p.setColor(withAlpha(0xFFFFFFFF, (int) a));
+            p.setColor(withAlpha(onCard(), (int) a));
             c.drawCircle(cx + d.x * R, cy + d.y * R, d.r, p);
         }
     }
@@ -860,7 +915,7 @@ public final class FindView extends View {
 
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(1.1f * density);
-        p.setColor(withAlpha(0xFFFFFFFF, (int) (95 * presence)));
+        p.setColor(withAlpha(onCard(), (int) (95 * presence)));
         c.drawPath(needlePath, p);
 
         // A single live dot on the rim where the needle is aimed. The cone
@@ -887,7 +942,7 @@ public final class FindView extends View {
         c.drawCircle(cx, cy, hubR * (1f + 2.6f * ((time * 0.55f) % 1f)), p);
 
         p.setStyle(Paint.Style.FILL);
-        p.setColor(C_INK);
+        p.setColor(palette.ink);
         c.drawCircle(cx, cy, hubR, p);
 
         p.setColor(withAlpha(accent, 235));
@@ -895,7 +950,7 @@ public final class FindView extends View {
 
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(0.8f * density);
-        p.setColor(withAlpha(0xFFFFFFFF, 40));
+        p.setColor(withAlpha(onCard(), 40));
         c.drawCircle(cx, cy, hubR * 0.92f, p);
     }
 
@@ -941,7 +996,8 @@ public final class FindView extends View {
 
         // Soft floor instead of a hard disc: a radial fade has no visible edge.
         floorShader = new RadialGradient(cx, cy, R * 0.63f,
-                new int[]{0x4A0E1013, 0x2A0E1013, 0x000E1013},
+                new int[]{withAlpha(palette.floor, 190), withAlpha(palette.floor, 110),
+                        withAlpha(palette.floor, 0)},
                 new float[]{0f, 0.72f, 1f}, Shader.TileMode.CLAMP);
 
         // Five stops give the sweep a crisp nose and a long soft tail.
@@ -960,6 +1016,11 @@ public final class FindView extends View {
 
     private float dialNow() {
         return dial.pos;
+    }
+
+    /** Ink that sits on top of the dial face, for both themes. */
+    private int onCard() {
+        return palette.dark ? 0xFFFFFFFF : 0xFF10131A;
     }
 
     private int accentColor() {

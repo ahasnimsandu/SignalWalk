@@ -148,6 +148,11 @@ public final class Heading {
         return !Float.isNaN(bearingDeg());
     }
 
+    /** Best position seen since start(), or null without permission or a fix. */
+    public android.location.Location lastLocation() {
+        return loc == null ? null : loc.getBest();
+    }
+
     // ------------------------------------------------------------ lifecycle
 
     /** Register the best available sensors and start location updates. */

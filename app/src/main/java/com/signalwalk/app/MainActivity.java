@@ -5,7 +5,11 @@ import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.drawable.GradientDrawable;
+import android.location.Location;
 import android.net.ConnectivityManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -16,8 +20,10 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.telephony.TelephonyManager;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
+import android.widget.ImageButton;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -25,8 +31,8 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Drives the dial: polls the radio, surveys the room by heading, and keeps every
- * transition animated rather than snapping.
+ * The dial: reads the radio every 700 ms, learns which way the tower is, and
+ * leads the user there with a needle, a rhythm and a short written instruction.
  */
 public final class MainActivity extends android.app.Activity
         implements View.OnClickListener, FindView.PulseListener {
@@ -34,20 +40,17 @@ public final class MainActivity extends android.app.Activity
     private static final int POLL_MS = 700;
     private static final int REQ_PERMS = 1;
 
-    private static final int C_FG = 0xFFF2F3F7;
-    private static final int C_DIM = 0xFF9AA0AE;
-    private static final int C_GREEN = 0xFF34D399;
-    private static final int C_MINT = 0xFF7ED9A8;
-    private static final int C_AMBER = 0xFFFFB84D;
-    private static final int C_ORANGE = 0xFFFB8E4E;
-    private static final int C_RED = 0xFFF87171;
+    private static final String PREFS = "signalwalk";
+    private static final String KEY_THEME = "theme_mode";
+    private static final int THEME_SYSTEM = 0;
+    private static final int THEME_LIGHT = 1;
+    private static final int THEME_DARK = 2;
 
     private TelephonyManager tm;
     private ConnectivityManager cm;
-    // Built in onCreate, not here. A field initializer runs inside the Activity
-    // constructor, before attach() gives the Activity its base context, so any
-    // getSystemService() call at that point throws a null pointer error and the
-    // app dies on launch.
+    // Built in onCreate, not as field initializers: an initializer runs before
+    // attach() gives the Activity its base context, and getSystemService() then
+    // throws a null pointer error on launch.
     private CellReader cell;
     private Heading heading;
     private Vibrator vibrator;
@@ -55,64 +58,92 @@ public final class MainActivity extends android.app.Activity
 
     private FindView find;
     private BarsView bars;
+    private HistoryView history;
     private View readoutBox;
     private View infoBox;
-    private boolean liveShown;
-    private boolean infoShown;
+    private TextView btnTheme;
+    private ImageButton btnGrant;
+    private TextView tvKicker;
     private TextView tvSignal;
     private TextView tvUnit;
     private TextView tvQuality;
     private TextView tvSuggest;
     private TextView tvCellInfo;
+    private TextView tvTower;
+    private TextView tvSpot;
     private TextView tvWifiState;
     private TextView tvStatus;
 
+    private boolean liveShown;
+    private boolean infoShown;
+    private boolean entranceDone;
+
     private final Handler h = new Handler(Looper.getMainLooper());
     private final AtomicBoolean running = new AtomicBoolean(false);
-    private final DirectionSurvey survey = new DirectionSurvey();
+    private final SignalMap map = new SignalMap();
 
     private ValueAnimator rssiAnim;
     private ValueAnimator accentAnim;
-    private int accentNow = C_DIM;
+    private int accentNow;
     private int lastShownInt = Integer.MIN_VALUE;
     private long lastPopAt;
     private boolean polling;
     private float shownRssi = Float.NaN;
     private String lastSuggest;
     private String lastCellKey;
-    private boolean entranceDone;
     private boolean telephonyRegistered;
+
+    private Palette palette;
+    private int themeMode;
 
     // ------------------------------------------------------------ lifecycle
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+
+        themeMode = prefs().getInt(KEY_THEME, THEME_SYSTEM);
+        setTheme(styleFor(themeMode));
+        palette = paletteFor(themeMode);
+        accentNow = palette.dim;
+
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(R.layout.activity_main);
 
-        // The application context, not `this`: the radio and sensor helpers
-        // outlive the window and must not hold the Activity.
-        Context app = getApplicationContext();
-        cell = new CellReader(app);
-        heading = new Heading(app);
-
         find = (FindView) findViewById(R.id.find);
         bars = (BarsView) findViewById(R.id.bars);
+        history = (HistoryView) findViewById(R.id.history);
+        tvKicker = (TextView) findViewById(R.id.tv_kicker);
         tvSignal = (TextView) findViewById(R.id.tv_signal);
         tvUnit = (TextView) findViewById(R.id.tv_unit);
         tvQuality = (TextView) findViewById(R.id.tv_quality);
         tvSuggest = (TextView) findViewById(R.id.tv_suggest);
         tvCellInfo = (TextView) findViewById(R.id.tv_cell_info);
+        tvTower = (TextView) findViewById(R.id.tv_tower);
+        tvSpot = (TextView) findViewById(R.id.tv_spot);
         tvWifiState = (TextView) findViewById(R.id.tv_wifi_state);
         tvStatus = (TextView) findViewById(R.id.tv_status);
-
+        btnTheme = (TextView) findViewById(R.id.btn_theme);
+        btnGrant = (ImageButton) findViewById(R.id.btn_grant);
         readoutBox = findViewById(R.id.readout);
         infoBox = findViewById(R.id.info);
 
+        Context app = getApplicationContext();
+        cell = new CellReader(app);
+        heading = new Heading(app);
+
         find.setPulseListener(this);
-        findViewById(R.id.btn_grant).setOnClickListener(this);
-        Motion.press(findViewById(R.id.btn_grant));
+        find.setPalette(palette);
+        bars.setPalette(palette);
+        history.setPalette(palette);
+        history.setAccent(accentNow);
+
+        btnGrant.setOnClickListener(this);
+        btnTheme.setOnClickListener(this);
+        Motion.press(btnGrant);
+        Motion.press(btnTheme);
+
+        applyPalette();
 
         tm = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
         cell.setTm(tm);
@@ -129,10 +160,12 @@ public final class MainActivity extends android.app.Activity
             }
         });
 
+        fadeInRoot();
+
         if (hasLocationPermission()) {
             startMonitoring();
         } else {
-            findViewById(R.id.btn_grant).setVisibility(View.VISIBLE);
+            btnGrant.setVisibility(View.VISIBLE);
             find.postDelayed(new Runnable() {
                 @Override
                 public void run() {
@@ -145,18 +178,15 @@ public final class MainActivity extends android.app.Activity
     @Override
     protected void onResume() {
         super.onResume();
-        if (hasLocationPermission() && running.compareAndSet(false, true)) {
-            if (!polling) {
-                polling = true;
-                h.post(new Poller());
-            }
-        }
+        // onPause released the sensors and the location updates, so the whole
+        // start path has to run again here, not just the radio poller.
+        if (hasLocationPermission()) startMonitoring();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        // The dial keeps its own frame loop; the radio poller does not need to.
+        // The dial keeps its own frame loop; the radio and the sensors do not.
         running.set(false);
         h.removeCallbacksAndMessages(null);
         polling = false;
@@ -173,6 +203,152 @@ public final class MainActivity extends android.app.Activity
             rssiAnim.cancel();
             rssiAnim = null;
         }
+        if (accentAnim != null) {
+            accentAnim.cancel();
+            accentAnim = null;
+        }
+    }
+
+    // ------------------------------------------------------------ theme
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE);
+    }
+
+    private static int styleFor(int mode) {
+        if (mode == THEME_LIGHT) return R.style.AppTheme_Light;
+        if (mode == THEME_DARK) return R.style.AppTheme_Dark;
+        return R.style.AppTheme;
+    }
+
+    private Palette paletteFor(int mode) {
+        boolean dark;
+        if (mode == THEME_LIGHT) {
+            dark = false;
+        } else if (mode == THEME_DARK) {
+            dark = true;
+        } else {
+            int ui = getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_NIGHT_MASK;
+            dark = ui == Configuration.UI_MODE_NIGHT_YES;
+        }
+        return dark ? Palette.dark() : Palette.light();
+    }
+
+    private void applyPalette() {
+        View root = findViewById(R.id.root);
+        root.setBackgroundColor(palette.bg);
+
+        tvKicker.setTextColor(palette.dim);
+        tvQuality.setTextColor(palette.dim);
+        tvSignal.setTextColor(palette.ink);
+        tvUnit.setTextColor(palette.dim);
+        tvSuggest.setTextColor(palette.soft);
+        tvCellInfo.setTextColor(palette.dim);
+        tvTower.setTextColor(palette.dim);
+        tvSpot.setTextColor(palette.soft);
+        tvStatus.setTextColor(palette.dim);
+
+        GradientDrawable card = new GradientDrawable();
+        card.setColor(palette.surface);
+        card.setCornerRadius(dp(16f));
+        card.setStroke(Math.max(1, dp(1f)), palette.surfaceStroke);
+        infoBox.setBackground(card);
+
+        GradientDrawable chip = new GradientDrawable();
+        chip.setShape(GradientDrawable.OVAL);
+        chip.setColor(palette.surface);
+        chip.setStroke(Math.max(1, dp(1f)), palette.surfaceStroke);
+        btnTheme.setBackground(chip);
+        btnTheme.setTextColor(palette.ink);
+
+        ImageButton grant = (ImageButton) findViewById(R.id.btn_grant);
+        GradientDrawable round = new GradientDrawable();
+        round.setShape(GradientDrawable.OVAL);
+        round.setColor(palette.surface);
+        round.setStroke(Math.max(1, dp(1f)), palette.surfaceStroke);
+        grant.setBackground(round);
+        grant.setColorFilter(palette.ink);
+
+        find.setPalette(palette);
+        bars.setPalette(palette);
+        history.setPalette(palette);
+        history.setAccent(accentNow);
+
+        updateThemeChip();
+        applyChrome();
+    }
+
+    private void applyChrome() {
+        Window w = getWindow();
+        w.setStatusBarColor(palette.bg);
+        w.setNavigationBarColor(palette.bg);
+        View decor = w.getDecorView();
+        int flags = decor.getSystemUiVisibility();
+        if (palette.dark) {
+            flags &= ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        } else {
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        decor.setSystemUiVisibility(flags);
+    }
+
+    private void updateThemeChip() {
+        switch (themeMode) {
+            case THEME_LIGHT:
+                btnTheme.setText("\u2600");
+                btnTheme.setContentDescription("Theme: light. Tap for dark.");
+                break;
+            case THEME_DARK:
+                btnTheme.setText("\u263E");
+                btnTheme.setContentDescription("Theme: dark. Tap for system.");
+                break;
+            default:
+                btnTheme.setText("\u25D0");
+                btnTheme.setContentDescription("Theme: system. Tap for light.");
+                break;
+        }
+    }
+
+    /** System -> light -> dark -> system, saved for next launch. */
+    private void cycleTheme() {
+        themeMode = (themeMode + 1) % 3;
+        prefs().edit().putInt(KEY_THEME, themeMode).apply();
+
+        final View root = findViewById(R.id.root);
+        if (!Motion.animationsEnabled(this)) {
+            recreate();
+            return;
+        }
+        // Fade the whole screen out, then rebuild it. A cut would flash the old
+        // palette for a frame on the way in.
+        root.animate()
+                .alpha(0f)
+                .setDuration(170L)
+                .setInterpolator(new DecelerateInterpolator(1.6f))
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        recreate();
+                    }
+                })
+                .start();
+    }
+
+    private void fadeInRoot() {
+        final View root = findViewById(R.id.root);
+        if (!Motion.animationsEnabled(this)) {
+            root.setAlpha(1f);
+            return;
+        }
+        root.setAlpha(0f);
+        root.animate()
+                .alpha(1f)
+                .setDuration(300L)
+                .setInterpolator(new DecelerateInterpolator(1.8f))
+                .start();
     }
 
     // ------------------------------------------------------------ entrance
@@ -183,12 +359,14 @@ public final class MainActivity extends android.app.Activity
 
         if (!Motion.animationsEnabled(this)) {
             Motion.settle(find);
-            Motion.settle(findViewById(R.id.tv_kicker));
-            Motion.settle(findViewById(R.id.readout));
-            Motion.settle(findViewById(R.id.bars));
-            Motion.settle(findViewById(R.id.tv_suggest));
-            Motion.settle(findViewById(R.id.info));
-            Motion.settle(findViewById(R.id.tv_status));
+            Motion.settle(tvKicker);
+            Motion.settle(findViewById(R.id.btn_theme));
+            Motion.settle(readoutBox);
+            Motion.settle(bars);
+            Motion.settle(history);
+            Motion.settle(tvSuggest);
+            Motion.settle(infoBox);
+            Motion.settle(tvStatus);
             return;
         }
 
@@ -220,10 +398,12 @@ public final class MainActivity extends android.app.Activity
         dial.start();
 
         // Staggered so the eye lands on the dial first, then reads downward.
-        rise(R.id.tv_kicker, 40, 560);
+        rise(R.id.tv_kicker, 30, 520);
+        rise(R.id.btn_theme, 60, 520);
         rise(R.id.readout, 130, 660);
-        rise(R.id.bars, 210, 620);
-        rise(R.id.tv_suggest, 290, 640);
+        rise(R.id.bars, 200, 620);
+        rise(R.id.history, 250, 620);
+        rise(R.id.tv_suggest, 300, 640);
         rise(R.id.info, 360, 620);
         rise(R.id.tv_status, 430, 600);
     }
@@ -236,7 +416,7 @@ public final class MainActivity extends android.app.Activity
 
     private void startMonitoring() {
         if (!running.compareAndSet(false, true)) return;
-        findViewById(R.id.btn_grant).setVisibility(View.GONE);
+        btnGrant.setVisibility(View.GONE);
         // Registered only now: before the grant the platform refuses the
         // subscription, and a refused subscription is never retried.
         if (!telephonyRegistered) {
@@ -283,7 +463,11 @@ public final class MainActivity extends android.app.Activity
 
     @Override
     public void onClick(View v) {
-        if (v.getId() == R.id.btn_grant) requestNeededPermissions();
+        if (v.getId() == R.id.btn_grant) {
+            requestNeededPermissions();
+        } else if (v.getId() == R.id.btn_theme) {
+            cycleTheme();
+        }
     }
 
     @Override
@@ -292,8 +476,8 @@ public final class MainActivity extends android.app.Activity
         if (hasLocationPermission()) {
             startMonitoring();
         } else {
-            findViewById(R.id.btn_grant).setVisibility(View.VISIBLE);
-            setSuggest("Location is required to read the radio", C_AMBER);
+            btnGrant.setVisibility(View.VISIBLE);
+            setSuggest("Location is required to read the radio", palette.amber);
         }
     }
 
@@ -302,8 +486,6 @@ public final class MainActivity extends android.app.Activity
     @Override
     public void onPulse(float intensity) {
         if (!canVibrate || intensity < 0.22f) return;
-        // Short, firm taps rather than long rumbles: the rhythm is the message,
-        // so each pulse has to end before the next one arrives.
         int amplitude = (int) (42 + 118 * intensity);
         long ms = (long) (14 + 22 * intensity);
         if (Build.VERSION.SDK_INT >= 26) {
@@ -327,33 +509,43 @@ public final class MainActivity extends android.app.Activity
             cell.refreshCell();
             Reading r = cell.poll();
             float bearing = heading.bearingDeg();
+            Location loc = heading.lastLocation();
 
-            survey.observe(bearing, r.rssi);
+            double lat = loc == null ? Double.NaN : loc.getLatitude();
+            double lon = loc == null ? Double.NaN : loc.getLongitude();
+
+            map.observe(bearing, r.rssi, lat, lon, SystemClock.uptimeMillis());
             watchCellChange(r);
+            history.push(r.rssi);
 
-            float best = survey.bestBearing();
+            float best = map.bestBearing();
 
             find.setHeading(bearing);
             find.setSignal(r.rssi);
             find.setTarget(best);
-            find.setConfidence(survey.confidence());
+            find.setConfidence(map.confidence());
 
             updateReadout(r);
-            updateInfo(r);
-            updateStatus(r);
-            updateGuidance(r, bearing, best);
+            updateInfo(r, loc);
+            updateStatus();
+            updateGuidance(r, bearing, loc);
         }
     }
 
     private void watchCellChange(Reading r) {
-        String key = r.cellId == null ? "?" : r.cellId;
+        String key = (r.tech == null ? "?" : r.tech) + "#"
+                + (r.cellId == null ? "?" : r.cellId);
         if (lastCellKey == null) {
             lastCellKey = key;
             return;
         }
         if (!key.equals(lastCellKey)) {
+            // A new serving cell means a new field: old samples would steer the
+            // needle toward a tower the phone is no longer on.
             lastCellKey = key;
-            survey.reset();
+            map.reset();
+            history.clear();
+            find.clearTarget();
         }
     }
 
@@ -361,13 +553,10 @@ public final class MainActivity extends android.app.Activity
 
     private void updateReadout(Reading r) {
         animateRssi(r.rssi);
-        // The label changes rarely, so it settles instead of swapping.
         Motion.fadeSwap(tvQuality, qualityLabel(r.rssi), 1f);
-        animateAccent(qualityColor(r.rssi));
+        animateAccent(palette.forDbm(r.rssi));
         bars.setLevel(Float.isNaN(r.rssi) ? 0f : r.bars);
 
-        // Empty state -> live state is a transition, not a pop: the first real
-        // reading lifts the whole readout into place once.
         if (!liveShown && !Float.isNaN(r.rssi) && entranceDone) {
             liveShown = true;
             if (Motion.animationsEnabled(this)) {
@@ -376,7 +565,6 @@ public final class MainActivity extends android.app.Activity
         }
     }
 
-    /** Colours travel between states instead of snapping with the label. */
     private void animateAccent(int target) {
         bars.setAccent(target);
         if (accentNow == target) return;
@@ -396,6 +584,7 @@ public final class MainActivity extends android.app.Activity
                 if (!(v instanceof Integer)) return;
                 accentNow = (Integer) v;
                 tvQuality.setTextColor(accentNow);
+                history.setAccent(accentNow);
             }
         });
         accentAnim.start();
@@ -410,7 +599,7 @@ public final class MainActivity extends android.app.Activity
             shownRssi = Float.NaN;
             lastShownInt = Integer.MIN_VALUE;
             tvSignal.setText("--");
-            tvSignal.setTextColor(C_DIM);
+            tvSignal.setTextColor(palette.ink);
             tvUnit.setText("dBm");
             return;
         }
@@ -438,11 +627,8 @@ public final class MainActivity extends android.app.Activity
     }
 
     /**
-     * Writes the integer readout and gives it a small elastic pop when it moves.
-     *
-     * <p>The tween below crosses several integers per update, so the pop is
-     * rate-limited: popping on every integer change restarted the animation
-     * dozens of times a second and made the number shimmer instead of settle.
+     * Writes the integer readout, with a small pop when it moves. The pop is
+     * rate-limited because the tween crosses several integers per update.
      */
     private void showValue(int value) {
         if (value != lastShownInt) {
@@ -466,52 +652,61 @@ public final class MainActivity extends android.app.Activity
         return "Very weak";
     }
 
-    private static int qualityColor(float dbm) {
-        if (Float.isNaN(dbm)) return C_DIM;
-        if (dbm >= -70f) return C_GREEN;
-        if (dbm >= -80f) return C_MINT;
-        if (dbm >= -90f) return C_AMBER;
-        if (dbm >= -100f) return C_ORANGE;
-        return C_RED;
-    }
-
     // ------------------------------------------------------------ guidance
 
-    private void updateGuidance(Reading r, float bearing, float best) {
+    private void updateGuidance(Reading r, float bearing, Location loc) {
         String text;
         int color;
 
-        if (r.onWifi) {
-            text = "Wi-Fi is active \u2014 the cellular radio is idle";
-            color = C_AMBER;
-        } else if (Float.isNaN(r.rssi)) {
-            text = "Reading the radio\u2026";
-            color = C_DIM;
+        if (Float.isNaN(r.rssi)) {
+            // A Wi-Fi link explains an empty reading; it must not hide a real
+            // one, so this note lives here rather than above the guidance.
+            text = r.onWifi
+                    ? "Wi-Fi is active \u2014 no cellular reading yet"
+                    : "Reading the radio\u2026";
+            color = r.onWifi ? palette.amber : palette.dim;
+        } else if (map.hasData() && map.confidence() > 0.22f) {
+            color = palette.soft;
+            float target = map.bestBearing();
+            if (Float.isNaN(target)) {
+                text = "Keep turning \u2014 the answer is not sharp yet";
+            } else if (Float.isNaN(bearing)) {
+                text = "Strongest toward " + Heading.directionLabel(target)
+                        + " \u2014 turn to face it";
+            } else {
+                float rel = Heading.delta(bearing, target);
+                float mag = Math.abs(rel);
+                if (mag < 12f) {
+                    text = "Walk forward \u2014 the tower is ahead";
+                } else if (mag < 50f) {
+                    text = "Bear " + (rel > 0f ? "right " : "left ")
+                            + Math.round(mag) + "\u00b0 toward "
+                            + Heading.directionLabel(target);
+                } else {
+                    text = "Turn " + (rel > 0f ? "right " : "left ")
+                            + Math.round(mag) + "\u00b0 \u2014 tower is "
+                            + Heading.directionLabel(target);
+                }
+            }
+        } else if (loc != null && spotIsFresh()) {
+            float d = map.spotDistance((float) loc.getLatitude(), (float) loc.getLongitude());
+            float b = map.spotBearing((float) loc.getLatitude(), (float) loc.getLongitude());
+            color = palette.soft;
+            if (Float.isNaN(d) || d < 6f) {
+                text = "You are standing at the best spot";
+            } else {
+                text = "Best spot " + Math.round(d) + " m "
+                        + Heading.directionLabel(b) + " \u2014 walk back there";
+            }
         } else if (r.rssi >= -70f) {
             text = "Strong signal here \u2014 stay put";
-            color = C_GREEN;
-        } else if (Float.isNaN(best)) {
-            text = Float.isNaN(bearing)
-                    ? "Walk a few steps to get a heading"
-                    : "Slowly turn in a circle to survey";
-            color = C_FG;
+            color = palette.green;
         } else if (Float.isNaN(bearing)) {
-            text = "Best signal was toward " + Heading.directionLabel(best);
-            color = C_FG;
+            text = "Walk a few steps to get a heading";
+            color = palette.soft;
         } else {
-            float rel = Heading.delta(bearing, best);
-            float mag = Math.abs(rel);
-            String turn;
-            if (mag < 15f) {
-                turn = "Walk forward";
-            } else if (mag < 40f) {
-                turn = "Keep going " + Heading.directionLabel(best);
-            } else {
-                turn = (rel > 0f ? "Turn right " : "Turn left ")
-                        + Math.round(mag) + "\u00b0";
-            }
-            text = turn + " \u2014 strongest at " + Heading.directionLabel(best);
-            color = C_FG;
+            text = "Slowly turn in a circle to map the tower";
+            color = palette.soft;
         }
 
         setSuggestAnimated(text, color);
@@ -550,7 +745,7 @@ public final class MainActivity extends android.app.Activity
 
     // ------------------------------------------------------------ info
 
-    private void updateInfo(Reading r) {
+    private void updateInfo(Reading r, Location loc) {
         if (!infoShown && r.tech != null && entranceDone) {
             infoShown = true;
             if (Motion.animationsEnabled(this)) {
@@ -568,32 +763,70 @@ public final class MainActivity extends android.app.Activity
             Motion.fadeSwap(tvCellInfo, sb.toString(), 1f);
         }
 
+        String tower;
+        if (r.pci >= 0 && r.tac > 0) {
+            tower = "Tower PCI " + r.pci + " \u00b7 area " + r.tac;
+        } else if (r.pci >= 0) {
+            tower = "Tower PCI " + r.pci;
+        } else if (r.cellId != null) {
+            tower = "Tower cell " + r.cellId;
+        } else {
+            tower = "Tower id not reported";
+        }
+        Motion.fadeSwap(tvTower, tower, 1f);
+
+        String spot;
+        if (loc != null && spotIsFresh()) {
+            float d = map.spotDistance((float) loc.getLatitude(), (float) loc.getLongitude());
+            float b = map.spotBearing((float) loc.getLatitude(), (float) loc.getLongitude());
+            if (Float.isNaN(d)) {
+                spot = "Best spot mapped";
+            } else if (d < 6f) {
+                spot = "Best spot: here";
+            } else {
+                spot = "Best spot " + Math.round(d) + " m "
+                        + Heading.directionLabel(b);
+            }
+        } else if (map.hasData()) {
+            spot = "Turning gains " + Math.round(map.spread()) + " dB";
+        } else {
+            spot = "Turn slowly to map this tower";
+        }
+        Motion.fadeSwap(tvSpot, spot, 1f);
+
         if (r.onWifi) {
             Motion.fadeSwap(tvWifiState, "On Wi-Fi \u2014 cellular not carrying data", 1f);
-            tvWifiState.setTextColor(C_AMBER);
+            tvWifiState.setTextColor(palette.amber);
         } else if (r.mobile) {
             Motion.fadeSwap(tvWifiState, "Mobile data active", 1f);
-            tvWifiState.setTextColor(C_GREEN);
+            tvWifiState.setTextColor(palette.green);
         } else {
             Motion.fadeSwap(tvWifiState, "Not on mobile data", 1f);
-            tvWifiState.setTextColor(C_DIM);
+            tvWifiState.setTextColor(palette.dim);
         }
     }
 
-    private void updateStatus(Reading r) {
+    /** A best spot older than four minutes is history, not guidance. */
+    private boolean spotIsFresh() {
+        long age = map.spotAgeMs(SystemClock.uptimeMillis());
+        return map.hasSpot() && age >= 0L && age < 240000L;
+    }
+
+    private void updateStatus() {
         String text;
         if (!hasLocationPermission()) {
             text = "Location permission required";
-        } else if (survey.hasData()) {
+        } else if (map.hasData()) {
             text = String.format(Locale.US,
-                    "Survey locked \u00b7 %d samples \u00b7 confidence %d%%",
-                    survey.sampleCount(), Math.round(survey.confidence() * 100f));
+                    "Mapped \u00b7 %d samples \u00b7 confidence %d%% \u00b7 %d dB spread",
+                    map.sampleCount(), Math.round(map.confidence() * 100f),
+                    Math.round(map.spread()));
         } else {
             text = String.format(Locale.US,
-                    "Surveying \u00b7 %d of 6 samples", survey.sampleCount());
+                    "Surveying \u00b7 %d of 8 samples", map.sampleCount());
         }
-        // 0.7 is the alpha the layout gives this line; keep it as the target.
-        Motion.fadeSwap(tvStatus, text, 0.7f);
+        // 0.75 is the alpha the layout gives this line; keep it as the target.
+        Motion.fadeSwap(tvStatus, text, 0.75f);
     }
 
     // ------------------------------------------------------------ helpers

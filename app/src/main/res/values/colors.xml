@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Day values. Night values live in values-night/colors.xml. -->
+    <color name="app_bg">#F4F6F9</color>
+    <color name="app_surface">#FFFFFF</color>
+    <color name="app_hairline">#DCE2EA</color>
+    <color name="text_ink">#10131A</color>
+    <color name="text_dim">#69738A</color>
+    <color name="text_soft">#39424F</color>
+</resources>

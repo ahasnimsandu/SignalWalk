@@ -7,7 +7,6 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.os.Build;
-import android.os.Looper;
 import android.telephony.CellIdentityGsm;
 import android.telephony.CellIdentityLte;
 import android.telephony.CellIdentityWcdma;
@@ -263,13 +262,14 @@ public final class CellReader {
         if (usableDbm(dbm)) {
             String tech = techOf(best);
             if (tech == null) tech = dataTechName();
-            return build(dbm, tech, cellIdOf(best), mccMncOf(best), bandOf(best), false);
+            return build(dbm, tech, cellIdOf(best), mccMncOf(best), bandOf(best),
+                    pciOf(best), tacOf(best), false);
         }
 
         int fb = fallbackDbm;
         if (usableDbm(fb)) {
             String tech = fallbackTech != null ? fallbackTech : dataTechName();
-            return build(fb, "~" + tech, null, null, null, true);
+            return build(fb, "~" + tech, null, null, null, -1, -1, true);
         }
 
         boolean onWifi = onWifi();
@@ -286,7 +286,7 @@ public final class CellReader {
     }
 
     private Reading build(int dbm, String tech, String cellId, String mccMnc,
-            String band, boolean approximate) {
+            String band, int pci, int tac, boolean approximate) {
         if (Float.isNaN(rssiFiltered)) {
             rssiFiltered = dbm;
         } else {
@@ -294,7 +294,7 @@ public final class CellReader {
         }
         float bars = rssiToBars(Math.round(rssiFiltered));
         return new Reading(rssiFiltered, tech, bars, cellId, mccMnc, band,
-                onWifi(), mobile());
+                onWifi(), mobile(), pci, tac);
     }
 
     public float currentFilteredRssi() {
@@ -374,6 +374,32 @@ public final class CellReader {
             // missing identity
         }
         return null;
+    }
+
+    /** Physical cell id, LTE only; -1 elsewhere. */
+    private static int pciOf(CellInfo ci) {
+        try {
+            if (ci instanceof CellInfoLte) {
+                int pci = ((CellInfoLte) ci).getCellIdentity().getPci();
+                if (pci >= 0 && pci <= 503) return pci;
+            }
+        } catch (Throwable ignored) {
+            // not reported
+        }
+        return -1;
+    }
+
+    /** Tracking area code, LTE only; -1 elsewhere. */
+    private static int tacOf(CellInfo ci) {
+        try {
+            if (ci instanceof CellInfoLte) {
+                int tac = ((CellInfoLte) ci).getCellIdentity().getTac();
+                if (tac > 0) return tac;
+            }
+        } catch (Throwable ignored) {
+            // not reported
+        }
+        return -1;
     }
 
     private static String bandOf(CellInfo ci) {

@@ -35,6 +35,7 @@ public final class BarsView extends View {
     private float peak = -1f;
     private long peakAt;
     private float energy;
+    private Palette palette = Palette.dark();
 
     public BarsView(Context context) {
         this(context, null);
@@ -68,6 +69,12 @@ public final class BarsView extends View {
             }
             postInvalidateOnAnimation();
         }
+    }
+
+    void setPalette(Palette pal) {
+        if (pal == null) return;
+        palette = pal;
+        postInvalidateOnAnimation();
     }
 
     public void setAccent(int color) {
@@ -114,7 +121,7 @@ public final class BarsView extends View {
             float slot = h * (0.40f + 0.60f * (i / (float) (COUNT - 1)));
             float top = h - slot;
 
-            p.setColor(0x1CFFFFFF);
+            p.setColor(Palette.alpha(palette.dark ? 0xFFFFFFFF : 0xFF10131A, 22));
             r.set(left, top, left + w, h);
             c.drawRoundRect(r, radius, radius, p);
 
@@ -154,7 +161,7 @@ public final class BarsView extends View {
             float y = h - slot * local;
             if (y < 0f) y = 0f;
             float left = slotIndex * (w + gap);
-            p.setColor(withAlpha(0xFFFFFFFF, 42));
+            p.setColor(withAlpha(palette.dark ? 0xFFFFFFFF : 0xFF10131A, 46));
             r.set(left, y, left + w, y + 1.2f * density);
             c.drawRoundRect(r, radius, radius, p);
         }
