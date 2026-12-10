@@ -1,5 +1,13 @@
 # SignalWalk
 
+## 1.2.0
+
+- Monochrome. Black, white and grey only, in both themes. Signal strength is
+  read by brightness, not by colour.
+- **Cells** card: the serving cell and the neighbours the modem reports, with
+  dBm, band, PCI and RSRQ. The card says how many cells the modem shared.
+
+
 A precision-finding dial for cellular reception on Android. It shows the live
 serving-cell level, learns which way the tower is by measuring while you turn,
 and leads you there with a needle, a haptic rhythm, one short line of text and a

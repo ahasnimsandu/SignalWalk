@@ -35,7 +35,7 @@ public final class FieldView extends View {
     private final Path shape = new Path();
 
     private Palette palette = Palette.dark();
-    private int accent = 0xFF34D399;
+    private int accent = 0xFFFFFFFF;
     private float density;
     private long lastMs;
     private float reveal;

@@ -74,6 +74,8 @@ public final class MainActivity extends android.app.Activity
     private TextView tvSpot;
     private TextView tvWifiState;
     private TextView tvStatus;
+    private TextView tvCells;
+    private TextView tvCellsTitle;
 
     private boolean liveShown;
     private boolean infoShown;
@@ -125,6 +127,8 @@ public final class MainActivity extends android.app.Activity
         tvSpot = (TextView) findViewById(R.id.tv_spot);
         tvWifiState = (TextView) findViewById(R.id.tv_wifi_state);
         tvStatus = (TextView) findViewById(R.id.tv_status);
+        tvCells = (TextView) findViewById(R.id.tv_cells);
+        tvCellsTitle = (TextView) findViewById(R.id.tv_cells_title);
         btnTheme = (TextView) findViewById(R.id.btn_theme);
         btnGrant = (ImageButton) findViewById(R.id.btn_grant);
         readoutBox = findViewById(R.id.readout);
@@ -250,6 +254,8 @@ public final class MainActivity extends android.app.Activity
         tvSuggest.setTextColor(palette.soft);
         tvCellInfo.setTextColor(palette.dim);
         tvTower.setTextColor(palette.dim);
+        tvCellsTitle.setTextColor(palette.dim);
+        tvCells.setTextColor(palette.soft);
         tvSpot.setTextColor(palette.soft);
         tvStatus.setTextColor(palette.dim);
 
@@ -534,6 +540,7 @@ public final class MainActivity extends android.app.Activity
 
             updateReadout(r);
             updateInfo(r, loc);
+            updateCells();
             updateStatus();
             updateGuidance(r, bearing, loc);
         }
@@ -812,6 +819,36 @@ public final class MainActivity extends android.app.Activity
             Motion.fadeSwap(tvWifiState, "Not on mobile data", 1f);
             tvWifiState.setTextColor(palette.dim);
         }
+    }
+
+    /**
+     * The tower list: the serving cell first, then the neighbours the modem
+     * reports. Four rows keep the card small, and the card is the only place
+     * the app shows more than the one cell it is using.
+     */
+    private void updateCells() {
+        java.util.List<CellReader.Cell> cells = cell.cells();
+        if (cells.isEmpty()) {
+            Motion.fadeSwap(tvCellsTitle, "CELLS \u00b7 none reported", 1f);
+            Motion.fadeSwap(tvCells, "The modem shared no cells on this reading", 1f);
+            return;
+        }
+
+        Motion.fadeSwap(tvCellsTitle, "CELLS \u00b7 " + cells.size() + " seen", 1f);
+
+        StringBuilder sb = new StringBuilder();
+        int shown = 0;
+        for (CellReader.Cell c : cells) {
+            if (shown >= 4) break;
+            if (shown > 0) sb.append('\n');
+            sb.append(c.serving ? "\u25CF " : "\u25CB ");
+            sb.append(c.dbm).append(" dBm \u00b7 ").append(c.tech);
+            if (c.band != null) sb.append(' ').append(c.band);
+            if (c.pci >= 0) sb.append(" \u00b7 PCI ").append(c.pci);
+            if (c.rsrq != Integer.MIN_VALUE) sb.append(" \u00b7 RSRQ ").append(c.rsrq);
+            shown++;
+        }
+        Motion.fadeSwap(tvCells, sb.toString(), 1f);
     }
 
     /** A best spot older than four minutes is history, not guidance. */

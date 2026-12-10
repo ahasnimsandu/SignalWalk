@@ -3,10 +3,11 @@ package com.signalwalk.app;
 /**
  * The colours of one theme.
  *
- * <p>Two complete sets, not a tint of one set: a light theme needs darker ink
- * and softer surfaces, and a dark theme needs the opposite. Every drawing class
- * asks this object for a colour instead of hard-coding one, so both themes stay
- * legible without a second layout.
+ * <p>Monochrome on purpose: the app reads a radio, and a radio instrument is
+ * black and white. Signal strength is shown by brightness, not by hue, so a
+ * weak reading is a dim grey and a strong one is white (or black on the light
+ * theme). The five signal steps keep enough separation between them that the
+ * needle, the bars and the history still read at a glance.
  */
 final class Palette {
 
@@ -27,7 +28,7 @@ final class Palette {
     final int hairline;
     final int floor;
 
-    /** Signal colours, tuned for contrast on the matching background. */
+    /** Signal steps, strongest first. Brightness carries the level. */
     final int green;
     final int mint;
     final int amber;
@@ -56,18 +57,18 @@ final class Palette {
 
     static Palette dark() {
         return new Palette(true,
-                0xFF0E1013, 0xFF161B22, 0xFF232A33,
-                0xFFF2F3F7, 0xFF9AA0AE, 0xFFC7CCD6, 0xFFF2F3F7,
-                0xFF232A33, 0xFF0B0D10,
-                0xFF34D399, 0xFF7ED9A8, 0xFFFFB84D, 0xFFFB8E4E, 0xFFF87171);
+                0xFF050506, 0xFF101012, 0xFF28282C,
+                0xFFF6F6F7, 0xFF8E8E93, 0xFFC4C4C8, 0xFFF6F6F7,
+                0xFF232327, 0xFF09090A,
+                0xFFFFFFFF, 0xFFD4D4D8, 0xFFA6A6AA, 0xFF7A7A7E, 0xFF525256);
     }
 
     static Palette light() {
         return new Palette(false,
-                0xFFF4F6F9, 0xFFFFFFFF, 0xFFE3E8EF,
-                0xFF10131A, 0xFF69738A, 0xFF39424F, 0xFF10131A,
-                0xFFDCE2EA, 0xFFE9EDF3,
-                0xFF17945F, 0xFF2E9E6E, 0xFFC07708, 0xFFB85F1C, 0xFFC7423A);
+                0xFFF7F7F8, 0xFFFFFFFF, 0xFFDDDDDF,
+                0xFF0A0A0B, 0xFF6B6B70, 0xFF36363A, 0xFF0A0A0B,
+                0xFFE4E4E6, 0xFFEFEFF1,
+                0xFF0A0A0B, 0xFF2E2E31, 0xFF525256, 0xFF78787C, 0xFFA0A0A4);
     }
 
     /** Colour for a signal level, on this background. */

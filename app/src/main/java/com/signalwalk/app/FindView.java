@@ -49,9 +49,9 @@ public final class FindView extends View {
         void onPulse(float intensity);
     }
 
-    private static final int C_GREEN = 0xFF34D399;
-    private static final int C_AMBER = 0xFFFFB84D;
-    private static final int C_RED = 0xFFF87171;
+    private static final int C_GREEN = 0xFFFFFFFF;
+    private static final int C_AMBER = 0xFFA6A6AA;
+    private static final int C_RED = 0xFF525256;
 
     private static final int MAX_RIPPLES = 5;
     private static final int SPARK_COUNT = 18;

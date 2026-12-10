@@ -59,6 +59,8 @@ public final class CellReader {
     private PhoneStateListener legacy;
 
     private final AtomicReference<CellInfo> latestCell = new AtomicReference<>(null);
+    /** The last list the modem reported, so neighbours can be listed too. */
+    private volatile List<CellInfo> lastList;
     private volatile int fallbackDbm = Integer.MIN_VALUE;
     private volatile String fallbackTech;
     private volatile int phoneState = -1;
@@ -185,8 +187,101 @@ public final class CellReader {
     }
 
     private void consumeCellList(List<CellInfo> list) {
+        if (list != null && !list.isEmpty()) {
+            // A defensive copy: the platform reuses its own list objects.
+            lastList = new java.util.ArrayList<CellInfo>(list);
+        }
         CellInfo best = pickBest(list);
         if (best != null) latestCell.set(best);
+    }
+
+    // ------------------------------------------------------------ neighbours
+
+    /** One cell as the screen shows it: serving or neighbour, with its details. */
+    public static final class Cell {
+        public final boolean serving;
+        public final String tech;
+        public final int dbm;
+        public final int pci;
+        public final String band;
+        public final int earfcn;
+        public final int tac;
+        public final String ci;
+        public final int rsrq;
+
+        Cell(boolean serving, String tech, int dbm, int pci, String band,
+                int earfcn, int tac, String ci, int rsrq) {
+            this.serving = serving;
+            this.tech = tech;
+            this.dbm = dbm;
+            this.pci = pci;
+            this.band = band;
+            this.earfcn = earfcn;
+            this.tac = tac;
+            this.ci = ci;
+            this.rsrq = rsrq;
+        }
+    }
+
+    /**
+     * Every cell the modem reports right now: the serving cell first, then the
+     * neighbours from strongest to weakest. This is the tower list, and it is
+     * the only part of the app that shows more than one cell at a time.
+     */
+    public java.util.List<Cell> cells() {
+        java.util.List<Cell> out = new java.util.ArrayList<Cell>();
+        List<CellInfo> list = lastList;
+        if (list == null) return out;
+
+        java.util.ArrayList<Cell> neighbours = new java.util.ArrayList<Cell>();
+        Cell serving = null;
+        for (CellInfo ci : list) {
+            Cell c = toCell(ci);
+            if (c == null) continue;
+            if (c.serving && serving == null) serving = c;
+            else neighbours.add(c);
+        }
+        if (serving != null) out.add(serving);
+        java.util.Collections.sort(neighbours, new java.util.Comparator<Cell>() {
+            @Override
+            public int compare(Cell a, Cell b) {
+                return Integer.compare(b.dbm, a.dbm);
+            }
+        });
+        out.addAll(neighbours);
+        return out;
+    }
+
+    private static Cell toCell(CellInfo ci) {
+        if (ci == null) return null;
+        int dbm = dbmOf(ci);
+        if (!usableDbm(dbm)) return null;
+        String tech = techOf(ci);
+        if (tech == null) tech = "Cell";
+
+        int pci = -1;
+        int tac = -1;
+        int earfcn = -1;
+        int rsrq = Integer.MIN_VALUE;
+        try {
+            if (ci instanceof CellInfoLte) {
+                CellInfoLte lte = (CellInfoLte) ci;
+                pci = lte.getCellIdentity().getPci();
+                tac = lte.getCellIdentity().getTac();
+                earfcn = lte.getCellIdentity().getEarfcn();
+                CellSignalStrength s = lte.getCellSignalStrength();
+                if (s instanceof android.telephony.CellSignalStrengthLte) {
+                    int q = ((android.telephony.CellSignalStrengthLte) s).getRsrq();
+                    if (q > -100 && q < 0) rsrq = q;
+                }
+            }
+        } catch (Throwable ignored) {
+            // details the firmware does not share
+        }
+
+        String band = bandOf(ci);
+        return new Cell(ci.isRegistered(), tech, dbm, pci, band, earfcn, tac,
+                cellIdOf(ci), rsrq);
     }
 
     private void applySignalStrength(SignalStrength ss, boolean allowLevel) {

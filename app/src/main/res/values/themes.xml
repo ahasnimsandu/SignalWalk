@@ -6,7 +6,7 @@
         <item name="android:windowBackground">@color/app_bg</item>
         <item name="android:statusBarColor">@color/app_bg</item>
         <item name="android:navigationBarColor">@color/app_bg</item>
-        <item name="android:colorAccent">#17945F</item>
+        <item name="android:colorAccent">#0A0A0B</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:forceDarkAllowed">false</item>
     </style>
@@ -16,7 +16,7 @@
         <item name="android:windowBackground">#F4F6F9</item>
         <item name="android:statusBarColor">#F4F6F9</item>
         <item name="android:navigationBarColor">#F4F6F9</item>
-        <item name="android:colorAccent">#17945F</item>
+        <item name="android:colorAccent">#0A0A0B</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
 
@@ -25,7 +25,7 @@
         <item name="android:windowBackground">#0E1013</item>
         <item name="android:statusBarColor">#0E1013</item>
         <item name="android:navigationBarColor">#0E1013</item>
-        <item name="android:colorAccent">#34D399</item>
+        <item name="android:colorAccent">#F6F6F7</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:forceDarkAllowed">false</item>
     </style>

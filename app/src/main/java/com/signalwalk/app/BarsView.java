@@ -29,8 +29,8 @@ public final class BarsView extends View {
     private float density;
     private long lastMs;
 
-    private int accentTarget = 0xFF34D399;
-    private int accentNow = 0xFF34D399;
+    private int accentTarget = 0xFFFFFFFF;
+    private int accentNow = 0xFFFFFFFF;
 
     private float peak = -1f;
     private long peakAt;

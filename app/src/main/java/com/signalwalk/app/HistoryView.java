@@ -34,7 +34,7 @@ public final class HistoryView extends View {
 
     private int head;
     private int count;
-    private int accent = 0xFF34D399;
+    private int accent = 0xFFFFFFFF;
     private Palette palette;
     private LinearGradient fillShader;
     private float density;
