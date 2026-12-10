@@ -310,15 +310,17 @@ public final class MainActivity extends android.app.Activity
     private void updateThemeChip() {
         switch (themeMode) {
             case THEME_LIGHT:
-                btnTheme.setText("\u2600");
+                // U+FE0E asks for the text glyph; without it the emoji font
+                // draws a coloured sun in the middle of a monochrome app.
+                btnTheme.setText("\u2600\uFE0E");
                 btnTheme.setContentDescription("Theme: light. Tap for dark.");
                 break;
             case THEME_DARK:
-                btnTheme.setText("\u263E");
+                btnTheme.setText("\u263E\uFE0E");
                 btnTheme.setContentDescription("Theme: dark. Tap for system.");
                 break;
             default:
-                btnTheme.setText("\u25D0");
+                btnTheme.setText("\u25D0\uFE0E");
                 btnTheme.setContentDescription("Theme: system. Tap for light.");
                 break;
         }
@@ -829,8 +831,13 @@ public final class MainActivity extends android.app.Activity
     private void updateCells() {
         java.util.List<CellReader.Cell> cells = cell.cells();
         if (cells.isEmpty()) {
-            Motion.fadeSwap(tvCellsTitle, "CELLS \u00b7 none reported", 1f);
-            Motion.fadeSwap(tvCells, "The modem shared no cells on this reading", 1f);
+            // Samsung firmware does not expose the cell list to apps without a
+            // privileged permission, so this is a real limit of the phone and
+            // the card says so instead of looking broken.
+            Motion.fadeSwap(tvCellsTitle, "CELLS \u00b7 not shared", 1f);
+            Motion.fadeSwap(tvCells,
+                    "This phone keeps its cell list private. The dial still reads "
+                            + "the level the modem reports.", 1f);
             return;
         }
 
